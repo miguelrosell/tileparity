@@ -116,6 +116,9 @@ def validateParams() {
     if (params.patch_sweep) {
         validatePatchSweep()
     }
+    if (params.cca) {
+        validateCca()
+    }
     if (params.skip_uni2h && params.skip_lbp) {
         log.warn("--skip_uni2h and --skip_lbp are both set: only tiles and expression per tile will be produced")
     }
@@ -197,18 +200,31 @@ def validateCluster() {
     }
 }
 
+def validateCca() {
+    def views = listParam('cca_views', params.cca_views,
+                          ['UNI2H_RGB', 'UNI2H_RGB_HE', 'LBP_RGB', 'LBP_RGB_HE', 'LBP_HE', 'LBP_H', 'LBP_E', 'INTENSITY_HE'])
+    if (views.size() != 2 || views[0] == views[1]) {
+        error("--cca_views '${params.cca_views}': two different image views, e.g. 'UNI2H_RGB,LBP_RGB'")
+    }
+    wholeParam('cca_null_shifts', params.cca_null_shifts, 0)
+    wholeParam('cca_genes_top', params.cca_genes_top, 1)
+}
+
 def validatePatchSweep() {
     def sizes = params.patch_sweep_sizes_um.toString()
     if (!(sizes ==~ /[0-9]+:[0-9]+:[0-9]+/ || sizes ==~ /[0-9]+(,[0-9]+)*/)) {
         error("--patch_sweep_sizes_um '${sizes}': use start:end:step or a comma list of whole micrometres, e.g. '16:224:8'")
     }
     wholeParam('patch_sweep_cell_um', params.patch_sweep_cell_um, 2)
-    if (params.patch_sweep_max_radius != null) {
-        wholeParam('patch_sweep_max_radius', params.patch_sweep_max_radius, 1)
+    if (params.patch_sweep_max_radius_um != null) {
+        def r = params.patch_sweep_max_radius_um.toString()
+        if (!(r ==~ /[0-9]*\.?[0-9]+/) || (r as Double) <= 0) {
+            error("--patch_sweep_max_radius_um '${r}' must be a positive number of micrometres")
+        }
     }
-    def bands = (params.patch_sweep_radius_bands ?: '').toString().tokenize(',')*.trim()
-    if (bands.size() != 2 || bands.any { v -> !(v ==~ /[0-9]+/) } || (bands[0] as Integer) >= (bands[1] as Integer)) {
-        error("--patch_sweep_radius_bands '${params.patch_sweep_radius_bands}': two increasing whole numbers of pixels, e.g. '8,19'")
+    def bands = (params.patch_sweep_radius_bands_um ?: '').toString().tokenize(',')*.trim()
+    if (bands.size() != 2 || bands.any { v -> !(v ==~ /[0-9]*\.?[0-9]+/) } || (bands[0] as Double) >= (bands[1] as Double)) {
+        error("--patch_sweep_radius_bands_um '${params.patch_sweep_radius_bands_um}': two increasing numbers of micrometres, e.g. '4,10'")
     }
     wholeParam('patch_sweep_max_patches', params.patch_sweep_max_patches, 100)
     wholeParam('patch_sweep_genes', params.patch_sweep_genes, 0)
@@ -383,7 +399,8 @@ def summaryText(int nSamples, List scales) {
     texture     : ${params.texture_genes ? "52 features of ${params.texture_genes_view} (${params.texture_genes_channel}) x ${params.texture_genes_n} genes" : 'off (--texture_genes)'}
     depth       : ${params.expression_thin_to.toString() in ['0', '0.0'] ? 'counts as measured' : "counts thinned to a median of ${params.expression_thin_to} molecules per tile"}
     cohort      : ${params.cluster && params.cohort_summary ? "summary per scale, groups '${params.cohort_group}', unit '${params.cohort_pair}'" : 'off'}${params.cluster && params.cluster_gallery ? '; tile galleries' : ''}
-    patch sweep : ${params.patch_sweep ? "LBP (${params.patch_sweep_channels}, radii ${params.patch_sweep_max_radius ? "up to ${params.patch_sweep_max_radius} px" : 'of the main LBP'}, bands ${params.patch_sweep_radius_bands} px; patch and tile)${params.patch_sweep_uni2h && !params.skip_uni2h ? ' and UNI2-h (patch tokens, class token)' : ''} on patches of ${params.patch_sweep_sizes_um} um, Visium HD slides; ${params.patch_sweep_genes} genes one by one; cohort summary per scale" : 'off (--patch_sweep)'}
+    canonical   : ${params.cca ? "CCA of ${params.cca_views} and the expression (set keep), partial CCA, the R2 partition two ways; cohort summary per scale" : 'off (--cca)'}
+    patch sweep : ${params.patch_sweep ? "LBP (${params.patch_sweep_channels}, radii ${params.patch_sweep_max_radius_um ? "up to ${params.patch_sweep_max_radius_um} um" : 'of the main LBP'}, bands ${params.patch_sweep_radius_bands_um} um; patch and tile)${params.patch_sweep_uni2h && !params.skip_uni2h ? ' and UNI2-h (patch tokens, class token)' : ''} on patches of ${params.patch_sweep_sizes_um} um, Visium HD slides; ${params.patch_sweep_genes} genes one by one; cohort summary per scale" : 'off (--patch_sweep)'}
     gpu         : ${params.use_gpu}
     outdir      : ${params.outdir}
     --------------------------------------------------

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.3 (2026-11-30)
+
+Canonical correlation analysis, to take the relevance R² apart axis by axis and to check its partition by a second route; the patch sweep in micrometres from one 8 µm bin. Other analyses and their outputs unchanged.
+
+**Canonical correlation (`--cca`, new; `TILEPARITY_CANONICAL`, independent of `--cluster`)**
+
+* CCA (Hotelling 1936) of `--cca_views` (UNI2-h and LBP by default) and the expression, set keep, with the clustering's 50 components per view: canonical correlations in sample, cross-validated (same spatial blocks as the relevance) and against the spatial null (`--cca_null_shifts`, 20).
+* UNI2-h against LBP axis by axis, and the expression each axis carries (cross-validated, per axis and cumulative): the R² of each view taken apart without subtracting R² values.
+* Each view against the expression, and partial CCA (each view against the expression after both are cleared of the other view): the testable form of 'only UNI2-h' and 'only LBP', with the share of the expression each partial axis adds.
+* The 'only' and 'shared' parts of the relevance partition computed two ways, by subtraction and directly from residuals (equal in sample by the Frisch-Waugh-Lovell theorem; checked out of sample).
+* Genes and maps of the axes (the first shared axes and the first 'UNI2-h beyond LBP' axes), maps of the expression components measured and predicted from each view, per-tile values (`cca_tiles.tsv.gz`).
+* Cohort summary per scale (`TILEPARITY_CANONICAL_COHORT`): curves of all slides, the partition two ways per slide, genes of the 'UNI2-h beyond LBP' axes that recur on several slides.
+
+**Patch sweep**
+
+* Radii and their bands in micrometres: `--patch_sweep_radius_bands_um` (`4,10`: up to a nucleus' radius, up to a cell's, beyond) and `--patch_sweep_max_radius_um` replace `--patch_sweep_radius_bands` and `--patch_sweep_max_radius` (pixels); figures and tables give radii in µm first.
+* Patches from one cell: `--patch_sweep_sizes_um` `8:224:8` (8 µm, one Visium HD bin, about one cell). The small-against-large gene comparison now needs a gene measured at half of the small sizes (not all).
+
 ## 0.7.2 (2026-11-30)
 
 The patch sweep becomes a comparison of fastLBP and UNI2-h over the settings LBP has and UNI2-h does not. Until 0.7.1 the sweep changed only the patch size: the LBP radii were capped at 8 px (and at a quarter of the patch) at every size, so a larger patch counted more pixels but never larger patterns, and UNI2-h was not in it. Other analyses and their outputs unchanged.

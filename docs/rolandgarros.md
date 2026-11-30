@@ -643,19 +643,19 @@ ls -lh tp_v071_crc.tgz
 
 From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v071_crc.tgz ~/`.
 
-## 17. Colorectal cancer with tileparity 0.7.2: the patch sweep alone (radius, context, UNI2-h)
+## 17. Colorectal cancer with tileparity 0.7.3: the patch sweep and the canonical correlation alone
 
-Only the new patch sweep, in the same folder as sections 15 and 16, reusing their cache: the image preparation, fastLBP, UNI2-h and the expression are taken from `work/`, and only `UNI2H_CELLS` (UNI2-h tokens per 8 µm cell, GPU, a few minutes), the sweep (3 Visium HD slides side by side) and its cohort summary run. The clustering is not run (no `--cluster`), so nothing of `results_v071` is redone or overwritten. Do not start it while another run of this folder is still running (`squeue -u $USER` must be empty).
+Only the new patch sweep (0.7.2-0.7.3) and the canonical correlation (0.7.3), in the same folder as sections 15 and 16, reusing their cache: the image preparation, fastLBP, UNI2-h and the expression are taken from `work/`, and only `UNI2H_CELLS` (UNI2-h tokens per 8 µm cell, GPU, a few minutes), the sweep (3 Visium HD slides side by side), the canonical correlation (all 4 slides, a few minutes each) and their cohort summaries run. The clustering is not run (no `--cluster`), so nothing of `results_v071` is redone or overwritten. Do not start it while another run of this folder is still running (`squeue -u $USER` must be empty).
 
 ```bash
 source $HOME/tileparity/env.sh
 git -C $TP/tileparity pull
-git -C $TP/tileparity log -1 --oneline          # "tileparity 0.7.2: ..." or later
+git -C $TP/tileparity log -1 --oneline          # "tileparity 0.7.3: ..." or later
 cd $TP/runs/four_samples
 squeue -u $USER                                  # empty: nothing of this folder is running
-cat > run_v072_sweep.sbatch <<'EOF_SBATCH'
+cat > run_v073.sbatch <<'EOF_SBATCH'
 #!/bin/bash
-#SBATCH --job-name=tp_sweep072
+#SBATCH --job-name=tp_073
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=128G
 #SBATCH --gres=gpu:1
@@ -671,33 +671,34 @@ nextflow run $TP/tileparity -profile conda,gpu -c job.config --input samplesheet
     --uni2h_weights $TP/models/uni2h/pytorch_model.bin --uni2h_batch_size 64 \
     --scales_mpp 0.5 --mask_compare --min_tissue_extract 0.3 \
     --lbp_channels rgb,rgb_he,he,h,e \
-    --patch_sweep --skip_anndata --skip_spe \
-    --outdir results_v072_sweep -resume
+    --patch_sweep --cca --skip_anndata --skip_spe \
+    --outdir results_v073 -resume
 EOF_SBATCH
-sbatch run_v072_sweep.sbatch
+sbatch run_v073.sbatch
 squeue -u $USER                                  # ONE job
-tail -n 15 tp_sweep072_<job number>.log          # now and then; the job ends when squeue shows nothing
+tail -n 15 tp_073_<job number>.log              # now and then; the job ends when squeue shows nothing
 sacct -j <job number> --format=JobID,State,Elapsed,MaxRSS
 ```
 
 The options before `--patch_sweep` are those of sections 15 and 16 for the steps before the sweep (they decide whether the cache is used); the clustering's options are left out. In the log, `TILEPARITY_PREPARE`, `TILEPARITY_CHANNELS`, `FASTLBP_EXTRACT`, `UNI2H_EMBED` and `TILEPARITY_AGGREGATEST` must say `cached`; if one of them runs again, an option differs from the earlier runs (the run still works, only slower). Probably one to two hours.
 
-**What to look at** (`results_v072_sweep/cohort/mpp0.5000/` first, then each slide's `patch_sweep/`):
+**What to look at** (`results_v073/cohort/mpp0.5000/` first, then each slide's `cca/` and `patch_sweep/`):
 
+0. `cohort_mpp0.5000.cca.png`: a, how many patterns UNI2-h and LBP share; b, where UNI2-h keeps gaining expression that LBP does not; c, the partial axes; d, the 'only' parts by subtraction against fitted directly (on the diagonal = the subtraction holds). Then each slide's `cca_maps.png` (where the 'UNI2-h beyond LBP' axes lie and their genes) and `cca_pc_maps.png`.
 1. `cohort_mpp0.5000.patch_sweep.png`: a, LBP and UNI2-h at every size (do the LBP lines come close to the UNI2-h lines anywhere?); b and c, which radii carry the information at each size (do large radii help small patches?); d, only LBP / shared / only UNI2-h; e, genes for which LBP holds its own on every slide.
-2. Each slide's `patch_sweep.json`, `at_tile_size`: `lbp_all` and `uni_tile` at 112 µm against `LBP_RGB` and `UNI2H_RGB` in `results_v071/.../relevance_keep.tsv` (they should be close).
+2. Each slide's `patch_sweep.json`, `at_tile_size`: `lbp_all` and `uni_tile` at 112 µm against `LBP_RGB` and `UNI2H_RGB` in `results_v071/.../relevance.tsv` (they should be close), and the same views' R² in `cca.json` (`r2_alone`).
 3. `cohort_mpp0.5000.patch_sweep_genes_lbp_vs_uni.tsv`: genes with `slides_lbp_adds` = 3.
 
 **Package and send** (on wimbledon, then from the laptop):
 
 ```bash
 cd $TP/runs/four_samples
-tar czf tp_v072_sweep.tgz --exclude='*.h5' --exclude='*.h5ad' --exclude='*.rds' --exclude='*.tif' \
-    results_v072_sweep tp_sweep072_*.log run_v072_sweep.sbatch samplesheet.csv
-ls -lh tp_v072_sweep.tgz
+tar czf tp_v073.tgz --exclude='*.h5' --exclude='*.h5ad' --exclude='*.rds' --exclude='*.tif' \
+    results_v073 tp_073_*.log run_v073.sbatch samplesheet.csv
+ls -lh tp_v073.tgz
 ```
 
-From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v072_sweep.tgz ~/`.
+From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v073.tgz ~/`.
 
 ## Route B: containers (Apptainer or Singularity)
 

@@ -17,6 +17,8 @@
 //                              |-- [PATCH_SWEEP] (optional, HD) -----> LBP (every radius, patch and tile) and UNI2-h
 //                              |   |                                    against expression on patches of 16-224 um
 //                              |   '-- [PATCH_SWEEP_COHORT] (per scale) -> every HD slide in one summary
+//                              |-- [CANONICAL] (optional) ----------> CCA of UNI2-h, LBP and expression per slide
+//                              |   '-- [CANONICAL_COHORT] (per scale) -> every slide in one summary
 //                              |-- [4 EXPORTSPE / EXPORTANNDATA] ----> SpatialExperiment, AnnData
 //                              '-- [QCUMAP] (optional) --------------> 3-D UMAP of every view
 //
@@ -40,6 +42,8 @@ include { TILEPARITY_COHORT        } from '../../../modules/local/tileparity/coh
 include { TILEPARITY_PATCH_SWEEP   } from '../../../modules/local/tileparity/patchsweep/main'
 include { TILEPARITY_PATCH_SWEEP_COHORT } from '../../../modules/local/tileparity/patchsweepcohort/main'
 include { UNI2H_CELLS              } from '../../../modules/local/uni2h/cells/main'
+include { TILEPARITY_CANONICAL     } from '../../../modules/local/tileparity/canonical/main'
+include { TILEPARITY_CANONICAL_COHORT } from '../../../modules/local/tileparity/canonicalcohort/main'
 include { samplesTsv               } from '../utils_tileparity/main'
 
 workflow TILEPARITY {
@@ -164,6 +168,20 @@ workflow TILEPARITY {
     }
 
     // ---- optional: clustering of every view, per slide and scale ------------------------------------
+    // ---- canonical correlation (optional, independent of the clustering) -------------------------
+    if (params.cca) {
+        TILEPARITY_CANONICAL(ch_sample)
+        ch_versions = ch_versions.mix(TILEPARITY_CANONICAL.out.versions.first())
+        ch_cca_cohort_in = TILEPARITY_CANONICAL.out.tables
+            .map { meta, files -> [meta.scale_tag, meta, files] }
+            .groupTuple()
+            .map { tag, metas, files ->
+                [[id: "cohort_mpp${tag}", scale_tag: tag], files.flatten(), samplesTsv(metas.unique { m -> m.id })]
+            }
+        TILEPARITY_CANONICAL_COHORT(ch_cca_cohort_in)
+        ch_versions = ch_versions.mix(TILEPARITY_CANONICAL_COHORT.out.versions.first())
+    }
+
     ch_clusters = channel.empty()
     ch_sample_export = ch_sample
     if (params.cluster) {

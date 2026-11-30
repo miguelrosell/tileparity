@@ -118,14 +118,14 @@ DEFAULT_BANDS = (8, 19)  # radius bands (px): <= 8, 9-19, >= 20
 
 def parse_sizes(text: str, cell_um: float) -> list[int]:
     """Patch sides in µm from 'start:end:step' or a comma list, kept when a multiple of the
-    cell and at least two cells."""
+    cell (one cell, 8 µm by default, is the smallest patch: one Visium HD bin)."""
     text = str(text).strip()
     if ":" in text:
         a, b, c = (int(float(x)) for x in text.split(":"))
         sizes = list(range(a, b + 1, c))
     else:
         sizes = [int(float(x)) for x in text.split(",") if x.strip()]
-    return sorted({s for s in sizes if s >= 2 * cell_um and abs(s / cell_um - round(s / cell_um)) < 1e-6})
+    return sorted({s for s in sizes if s >= cell_um and abs(s / cell_um - round(s / cell_um)) < 1e-6})
 
 
 # ---- 1. LBP histograms per cell -------------------------------------------------------------------------------
@@ -502,10 +502,11 @@ def one_size(Hc: np.ndarray, Yc: sparse.csr_matrix, cr, cc, n: int, cell_px: int
 
 
 def small_vs_large(genes: pd.DataFrame, small_max_um: float = 32.0, large_min_um: float = 176.0) -> pd.DataFrame:
-    """Per descriptor and gene: mean fraction over the small sizes (<= ``small_max_um``) and
-    over the large ones (>= ``large_min_um``), for genes whose ceiling reaches the minimum at
-    every small size; ``difference`` = small - large (positive: the gene is predicted better,
-    relative to what its molecules allow, with small patches)."""
+    """Per descriptor and gene: mean fraction over the small sizes (<= ``small_max_um``) where
+    the gene's ceiling reaches the minimum, and over the large ones (>= ``large_min_um``), for
+    genes measured at least at half of the small sizes; ``difference`` = small - large
+    (positive: the gene is predicted better, relative to what its molecules allow, with small
+    patches)."""
     cols = ["descriptor", "gene_id", "gene_name", "fraction_small", "fraction_large", "difference", "ceiling_small"]
     if genes is None or genes.empty:
         return pd.DataFrame(columns=cols)
@@ -515,7 +516,7 @@ def small_vs_large(genes: pd.DataFrame, small_max_um: float = 32.0, large_min_um
     large = genes[genes["size_um"] >= large_min_um]
     if small.empty or large.empty:
         return pd.DataFrame(columns=cols)
-    measured = small.groupby(["descriptor", "gene_id"])["fraction"].apply(lambda f: f.notna().all())
+    measured = small.groupby(["descriptor", "gene_id"])["fraction"].apply(lambda f: f.notna().mean() >= 0.5)
     s = small.groupby(["descriptor", "gene_id", "gene_name"]).agg(fraction_small=("fraction", "mean"),
                                                                   ceiling_small=("ceiling", "mean"))
     lg = large.groupby(["descriptor", "gene_id", "gene_name"]).agg(fraction_large=("fraction", "mean"))

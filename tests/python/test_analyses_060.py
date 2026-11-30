@@ -126,7 +126,7 @@ def test_relevance_partitions_the_expression_between_two_views():
 # ---- patch sweep ------------------------------------------------------------------------------------------
 def test_sizes_patches_and_cells():
     assert patchsweep.parse_sizes("16:64:16", 8) == [16, 32, 48, 64]
-    assert patchsweep.parse_sizes("12,16,20,8", 8) == [16]  # multiples of the cell, at least two cells
+    assert patchsweep.parse_sizes("12,16,20,8,4", 8) == [8, 16]  # multiples of the cell, at least one cell
     cr, cc = np.meshgrid(np.arange(5), np.arange(4), indexing="ij")
     cr, cc = cr.ravel(), cc.ravel()
     M, pr, pc = patchsweep.patches(cr, cc, 2)

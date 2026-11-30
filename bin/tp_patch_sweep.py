@@ -27,7 +27,7 @@ STYLE = {
     "uni_tokens": ((0, 114, 178), False), "uni_tile": ((86, 180, 233), True), "uni_tokens_tile": ((0, 50, 110), False),
     "joint": ((0, 0, 0), False),
 }
-TICKS = (16, 32, 48, 64, 96, 112, 128, 160, 192, 224)
+TICKS = (8, 16, 32, 48, 64, 96, 112, 128, 160, 192, 224)
 
 
 def label(name: str, bands: dict, mpp: float) -> str:
@@ -35,7 +35,7 @@ def label(name: str, bands: dict, mpp: float) -> str:
     text = patchsweep.DESCRIPTORS[name][2]
     radii = bands.get(name)
     if radii:
-        text += f" ({min(radii)}-{max(radii)} px = {min(radii) * mpp:g}-{max(radii) * mpp:g} um)"
+        text += f" (radius {min(radii) * mpp:g}-{max(radii) * mpp:g} um = {min(radii)}-{max(radii)} px)"
     return text + (" (dashed)" if STYLE[name][1] else "")
 
 
@@ -90,7 +90,7 @@ def figure(table: pd.DataFrame, radius: pd.DataFrame, part: pd.DataFrame, args, 
         M = np.full((len(rr), len(sizes)), np.nan)
         for r in radius.itertuples(index=False):
             M[rr.index(r.radius_px), sizes.index(r.size_um)] = r.fraction
-        heat = clusterplots.rect_heatmap(M, [f"radius {int(r)} px = {r * mpp:g} um" for r in rr],
+        heat = clusterplots.rect_heatmap(M, [f"radius {r * mpp:g} um ({int(r)} px)" for r in rr],
                                          [f"{s:g}" for s in sizes],
                                          "c. Share of the reachable with one LBP radius alone, LBP of the patch "
                                          "(columns: patch side, um)", cell=36)
@@ -126,12 +126,12 @@ def figure(table: pd.DataFrame, radius: pd.DataFrame, part: pd.DataFrame, args, 
                 "8 um cell and over the patch (uni_tokens), and the class token of the tile(s) holding the patch "
                 "(uni_tile, the vector of the main analysis). " if has_uni else
                 "UNI2-h was not computed at the cell scale (--patch_sweep_uni2h false), so only LBP is shown. ")
-    band_text = ", ".join(f"{n.split('_')[1]} {min(r)}-{max(r)} px" for n, r in bands.items())
+    band_text = ", ".join(f"{n.split('_')[1]} {min(r) * mpp:g}-{max(r) * mpp:g} um" for n, r in bands.items())
     caption = {
         "what": (f"What texture (fastLBP, input set {args.channel_set}) and UNI2-h predict of the expression as the patch "
                  f"grows, on the {n_tiles} kept tiles of this slide cut into cells of {args.cell_um:g} um, summed into "
                  "non-overlapping square patches; expression (Visium HD bins) summed the same way. LBP: codes with every "
-                 f"radius ({min(radii)}-{max(radii)} px = {min(radii) * mpp:g}-{max(radii) * mpp:g} um, the same at "
+                 f"radius ({min(radii) * mpp:g}-{max(radii) * mpp:g} um = {min(radii)}-{max(radii)} px, the same at "
                  "every size), counted over the patch's pixels (lbp_*: a pixel's code describes its circle, which "
                  "reaches up to the radius beyond the patch) or over the tile(s) holding the patch (lbp_tile, the "
                  f"patch's surroundings). Radius bands: {band_text}. " + uni_text +
@@ -237,11 +237,16 @@ def main(argv=None):
     ap.add_argument("--sizes-um", default="16:224:8")
     ap.add_argument("--cell-um", type=float, default=8.0)
     ap.add_argument("--channel-set", default="rgb")
+    ap.add_argument("--max-radius-um", type=float, default=None,
+                    help="largest LBP radius (um) of fastLBP's progression; default a quarter of the tile, as the "
+                         "main analysis")
     ap.add_argument("--max-radius", type=float, default=None,
                     help="largest LBP radius (px) of fastLBP's progression; default a quarter of the tile, as the "
                          "main analysis")
     ap.add_argument("--radii", default=None, help="explicit comma list of radii (px), instead of --max-radius")
-    ap.add_argument("--radius-bands", default="8,19", help="upper ends (px) of the small and medium radius bands")
+    ap.add_argument("--radius-bands-um", default="4,10",
+                    help="upper ends (um) of the small and medium radius bands: up to a nucleus' radius, up to a "
+                         "cell's, beyond")
     ap.add_argument("--k", default="4,8")
     ap.add_argument("--n-pcs", type=int, default=50)
     ap.add_argument("--n-hvg", type=int, default=2000)
@@ -316,12 +321,16 @@ def main(argv=None):
     if args.radii:
         radii = sorted({int(float(r)) for r in str(args.radii).split(",") if r.strip()})
     else:
-        radii = lbp.default_radii(args.max_radius if args.max_radius else T / 4)
-    edges = tuple(int(float(e)) for e in str(args.radius_bands).split(","))[:2]
-    bands = patchsweep.radius_bands(radii, edges if len(edges) == 2 else patchsweep.DEFAULT_BANDS)
+        max_r = args.max_radius_um / mpp if args.max_radius_um else (args.max_radius if args.max_radius else T / 4)
+        radii = lbp.default_radii(max_r)
+    edges_um = tuple(float(e) for e in str(args.radius_bands_um).split(",") if e.strip())[:2]
+    edges = tuple(e / mpp for e in edges_um) if len(edges_um) == 2 else patchsweep.DEFAULT_BANDS
+    bands = patchsweep.radius_bands(radii, edges)
     bands = {k: v for k, v in bands.items() if len(v) < len(radii)}  # a band with every radius is lbp_all
     summary["radii_px"] = radii
     summary["radius_bands_px"] = bands
+    summary["radius_bands_um"] = {k: [r * mpp for r in v] for k, v in bands.items()}
+    summary["radii_um"] = [r * mpp for r in radii]
     spec = lbp.LbpSpec(radii=radii, npoints=[lbp.npoints_for(r) for r in radii], channels=chans, tile_px=T,
                        bands=bands_img)
     k_side = T // cell_px
