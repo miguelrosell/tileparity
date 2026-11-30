@@ -2,7 +2,8 @@
 """The cohort summary of one scale (with --cluster; --cohort_summary, on by default): every
 slide's clustering, redundancy and relevance results gathered into tables, figures and one
 HTML page, with comparisons between groups of slides when the samplesheet defines them.
-See tileparity_lib/cohort.py."""
+See tileparity_lib/cohort.py. (The patch sweep has its own cohort summary since 0.7.2:
+tp_patch_sweep_cohort.py.)"""
 
 import argparse
 import base64
@@ -431,76 +432,6 @@ def main(argv=None):
                 caveats=("Few patients: read the tests as descriptive, not as confirmed differences. Every metric and "
                          "view: groups.tsv."),
                 source=source, min_width=1000)
-    sweeps = []
-    for f in sorted(d.glob("*.patch_sweep.tsv")):
-        t = pd.read_csv(f, sep="\t")
-        if len(t) and t["fraction"].notna().any():
-            sweeps.append(t.assign(sample=f.name[: -len(".patch_sweep.tsv")].rsplit("_mpp", 1)[0]))
-    if sweeps:
-        from tileparity_lib import patchsweep
-
-        sw = pd.concat(sweeps, ignore_index=True).merge(meta, on="sample", how="left")
-        files["patch_sweep"] = f"{out}.patch_sweep.tsv"
-        sw.to_csv(files["patch_sweep"], sep="\t", index=False, na_rep="NA", float_format="%.6g")
-        mean = sw.groupby("size_um").agg(fraction=("fraction", "mean"), fraction_sd=("fraction", "std"),
-                                         n=("fraction", "count")).reset_index()
-        mean["fraction_se"] = mean["fraction_sd"] / np.sqrt(mean["n"].clip(lower=1))
-        spot = patchsweep.sweet_spot(mean) if len(sweeps) > 1 else {}
-        series = []
-        for i, (smp, g) in enumerate(sw.groupby("sample", sort=False)):
-            g = g.dropna(subset=["fraction"]).sort_values("size_um")
-            series.append({"name": smp, "x": g["size_um"].to_numpy(float), "y": g["fraction"].to_numpy(float),
-                           "colour": colour_of.get(smp, GROUP_COLOURS[i % len(GROUP_COLOURS)])})
-        series.append({"name": "mean of the slides", "x": mean["size_um"].to_numpy(float),
-                       "y": mean["fraction"].to_numpy(float), "colour": (0, 0, 0)})
-        xs = sorted(sw["size_um"].unique())
-        ticks = [x for x in (16, 32, 48, 64, 96, 112, 128, 160, 192, 224) if xs[0] <= x <= xs[-1]]
-        chart = figures.line_chart(series, "patch side (um)", "share of the reachable (R2 from LBP / ceiling)",
-                                   size=(620, 420), y_range=(0.0, 1.0), x_ticks=ticks,
-                                   v_lines=[(spot["sweet_spot_um"], f"sweet spot {spot['sweet_spot_um']:g} um")] if spot else None)
-        panels = [figures.stack([figures.title_strip(620, "a. The expression's components", 14), chart])]
-        if "fraction_genes" in sw and sw["fraction_genes"].notna().any():
-            gser = []
-            for i, (smp, g) in enumerate(sw.groupby("sample", sort=False)):
-                g = g.dropna(subset=["fraction_genes"]).sort_values("size_um")
-                gser.append({"name": smp, "x": g["size_um"].to_numpy(float), "y": g["fraction_genes"].to_numpy(float),
-                             "colour": colour_of.get(smp, GROUP_COLOURS[i % len(GROUP_COLOURS)])})
-            gchart = figures.line_chart(gser, "patch side (um)", "share of the reachable, genes one by one", size=(620, 420),
-                                        y_range=(0.0, 1.0), x_ticks=ticks)
-            panels.append(figures.stack([figures.title_strip(620, "b. Genes one by one (the same genes at every size)",
-                                                             14), gchart]))
-        body = figures.stack([clusterplots._side_by_side(panels),
-                              figures.legend([(x["colour"], x["name"]) for x in series], width=1240)])
-        figs["patch_sweep"] = figures.with_caption(
-            body, title=f"Patch size of fastLBP across {len(sweeps)} Visium HD slides",
-            what=("For every Visium HD slide (lines) and their mean (black), the share of the reachable for patches of every "
-                  "size (LBP counted per 8 um cell and summed; the same radii at every size): R2 of half of every patch's "
-                  "molecules predicted from LBP, divided by the share of that half that is not sampling noise (the "
-                  "variance the two random halves share). a: the expression's principal components at that size; b: "
-                  "each slide's most variable genes at 112 um, the same genes at every size, each predicted on its own "
-                  "(sum of R2 / sum of ceilings). "
-                  + (f"Sweet spot of the mean (a): {spot['sweet_spot_um']:g} um (the smallest size within one standard "
-                     "error, over the slides, of the largest mean)." if spot else "")),
-            how=("Where the curves peak, texture says most about the expression relative to what the molecules allow. If "
-                 "b peaked at smaller sizes than a, individual genes would profit from small patches although the "
-                 "expression's main axes do not."),
-            caveats=("Few slides; see each slide's patch_sweep.png for the intervals, the radii and the genes one by one. "
-                     "Genes better with small patches on several slides: patch_sweep_genes.tsv."),
-            source=source, min_width=1240)
-        svls = []
-        for f in sorted(d.glob("*.patch_sweep_genes_small_vs_large.tsv")):
-            t = pd.read_csv(f, sep="\t")
-            if len(t):
-                svls.append(t.assign(sample=f.name[: -len(".patch_sweep_genes_small_vs_large.tsv")].rsplit("_mpp", 1)[0]))
-        if svls:
-            sv = pd.concat(svls, ignore_index=True)
-            rep = sv.groupby(["gene_id", "gene_name"]).agg(
-                slides=("sample", "nunique"), slides_better_small=("difference", lambda x: int((x > 0).sum())),
-                difference_mean=("difference", "mean"), fraction_small_mean=("fraction_small", "mean"),
-                fraction_large_mean=("fraction_large", "mean")).reset_index()
-            rep = rep.sort_values(["slides_better_small", "difference_mean"], ascending=[False, False])
-            files["patch_sweep_genes"] = f"{out}.patch_sweep_genes.tsv"
-            rep.to_csv(files["patch_sweep_genes"], sep="\t", index=False, na_rep="NA", float_format="%.6g")
     for name, img in figs.items():
         path = f"{out}.{name}.png"
         img.save(path)

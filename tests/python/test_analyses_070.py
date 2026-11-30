@@ -334,10 +334,11 @@ def test_patch_sweep_gives_a_ceiling_and_genes_one_by_one():
     rows = {}
     genes = []
     for n in (2, 8):
-        row, rad, gr = patchsweep.one_size(Hc, Yc, cr, cc, n, 16, 0.5, spec, 8, 10, 40, 4, 200.0, 0, [4], 100000, 20,
-                                           idx, np.array([f"g{i}" for i in idx]), np.array([f"G{i}" for i in idx]))
+        res = patchsweep.one_size(Hc, Yc, cr, cc, n, 16, 0.5, spec, 10, 40, 4, 200.0, 0, [4], 100000, 20,
+                                  idx, np.array([f"g{i}" for i in idx]), np.array([f"G{i}" for i in idx]))
+        (row,) = [r for r in res["rows"] if r["descriptor"] == "lbp_all"]
         rows[n] = row
-        genes += gr
+        genes += [g for g in res["genes"] if g["descriptor"] == "lbp_all"]
     for row in rows.values():
         assert 0 < row["r2_ceiling"] <= 1 and np.isfinite(row["fraction"]) and row["n_genes"] == 30
         assert np.isfinite(row["fraction_genes"])

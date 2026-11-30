@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.2 (2026-11-30)
+
+The patch sweep becomes a comparison of fastLBP and UNI2-h over the settings LBP has and UNI2-h does not. Until 0.7.1 the sweep changed only the patch size: the LBP radii were capped at 8 px (and at a quarter of the patch) at every size, so a larger patch counted more pixels but never larger patterns, and UNI2-h was not in it. Other analyses and their outputs unchanged.
+
+**Patch sweep (`--patch_sweep`)**
+
+* Every radius at every patch size: by default the radii of the main LBP (1–45 px; `--patch_sweep_max_radius` for others). The quarter-of-the-patch rule is gone: codes are computed with the real neighbourhood, so a small patch can be described by patterns that reach beyond it (`image_um` = the patch plus the largest radius on every side).
+* Descriptors of a patch, each with 50 components: LBP of the patch by radius band (`--patch_sweep_radius_bands`, `8,19` px) and with every radius; LBP of the tile(s) holding the patch (its surroundings) and both; UNI2-h patch tokens averaged over the patch, UNI2-h class token of the tile and both; LBP and UNI2-h together.
+* UNI2-h at the scale of the sweep (`UNI2H_CELLS`, GPU, `--patch_sweep_uni2h`, on): the 14 px patch tokens of every kept tile pooled onto the 8 µm cells (area-weighted), and the tile's class token (identical to Process 2a's). No resizing: UNI2-h stays at its native scale.
+* LBP against UNI2-h at every size: only LBP, shared, only UNI2-h, on half B and as shares of the reachable (`patch_sweep_partition.tsv`); per gene (`patch_sweep_genes_lbp_vs_uni.tsv.gz`): whether LBP alone does at least as well as UNI2-h and whether it adds at least 5 % of the gene's ceiling.
+* Every radius alone: all 13 radii at every size (until 0.7.1 the radii up to 8 px).
+* `patch_sweep.tsv` has one row per size and descriptor (new columns `descriptor`, `extractor`, `context`, `radii_px`, `image_um`, `n_predictors`; `n_radii` and `max_radius_px` replaced by `radii_px`). The expression uses the clustering's number of most variable genes (`--cluster_n_hvg`, 2 000; the sweep used 1 000), so at 112 µm `lbp_all` and `uni_tile` can be compared with the main analysis' R² (`patch_sweep.json`, `at_tile_size`).
+* New figure `patch_sweep_genes.png` (genes one by one: LBP against UNI2-h at small sizes and at the tile size; small against large patches).
+* Own cohort summary (`TILEPARITY_PATCH_SWEEP_COHORT`), independent of `--cluster`: a run with `--patch_sweep` alone and `-resume` computes only `UNI2H_CELLS`, the sweep and this summary (docs/usage.md). The sweep left the clustering's cohort summary.
+* Resources: the sweep asks for 10 CPUs and 36 GB, so that three slides run side by side in a 32-CPU job.
+
+**Figures**
+
+* Line charts can draw dashed series (the tile-only descriptors).
+
 ## 0.7.1 (2026-11-25)
 
 Fixes found in the first real run of 0.7.0 (colorectal folder), each checked against simulations with a known truth (`tests/python/test_analyses_070.py`), and the patch sweep gene by gene.

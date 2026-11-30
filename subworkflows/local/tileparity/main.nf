@@ -13,7 +13,10 @@
 //                              |      F1, stability; --redundancy, --relevance
 //                              |   |-- [GALLERY] (with CLUSTER) -----> typical tiles of every cluster and component
 //                              |   '-- [COHORT] (with CLUSTER, per scale) -> every slide in one summary
-//                              |-- [PATCH_SWEEP] (optional, HD) -----> LBP and expression on patches of 16-224 um
+//                              |-- [UNI2H_CELLS] (with PATCH_SWEEP, HD) -> UNI2-h patch tokens per 8 um cell
+//                              |-- [PATCH_SWEEP] (optional, HD) -----> LBP (every radius, patch and tile) and UNI2-h
+//                              |   |                                    against expression on patches of 16-224 um
+//                              |   '-- [PATCH_SWEEP_COHORT] (per scale) -> every HD slide in one summary
 //                              |-- [4 EXPORTSPE / EXPORTANNDATA] ----> SpatialExperiment, AnnData
 //                              '-- [QCUMAP] (optional) --------------> 3-D UMAP of every view
 //
@@ -35,6 +38,8 @@ include { TILEPARITY_CLUSTER       } from '../../../modules/local/tileparity/clu
 include { TILEPARITY_GALLERY       } from '../../../modules/local/tileparity/gallery/main'
 include { TILEPARITY_COHORT        } from '../../../modules/local/tileparity/cohortsummary/main'
 include { TILEPARITY_PATCH_SWEEP   } from '../../../modules/local/tileparity/patchsweep/main'
+include { TILEPARITY_PATCH_SWEEP_COHORT } from '../../../modules/local/tileparity/patchsweepcohort/main'
+include { UNI2H_CELLS              } from '../../../modules/local/uni2h/cells/main'
 include { samplesTsv               } from '../utils_tileparity/main'
 
 workflow TILEPARITY {
@@ -80,6 +85,7 @@ workflow TILEPARITY {
     }
 
     // ---- Processes 1a + 2a: UNI2-h branch --------------------------------------------------
+    ch_weights = channel.value([])
     if (params.skip_uni2h) {
         ch_uni = ch_tiles.map { meta, _tiles -> [meta, [], []] }
     } else {
@@ -129,9 +135,32 @@ workflow TILEPARITY {
             .join(TILEPARITY_PREPARE.out.json)
             .join(ch_spatial)
             .filter { meta, _c, _cj, _cl, _t, _j, _s -> meta.spatial_format == 'spaceranger_hd' }
+        // UNI2-h at the scale of the sweep: patch tokens per 8 um cell and class token per tile
+        if (params.patch_sweep_uni2h && !params.skip_uni2h) {
+            ch_cells_in = ch_image
+                .join(ch_tiles)
+                .join(TILEPARITY_PREPARE.out.json)
+                .join(ch_lineage)
+                .filter { meta, _i, _t, _j, _l -> meta.spatial_format == 'spaceranger_hd' }
+            UNI2H_CELLS(ch_cells_in, ch_weights)
+            ch_versions = ch_versions.mix(UNI2H_CELLS.out.versions.first())
+            ch_sweep_in = ch_sweep_in.join(UNI2H_CELLS.out.cells)
+        } else {
+            ch_sweep_in = ch_sweep_in.map { meta, c, cj, cl, t, j, s -> [meta, c, cj, cl, t, j, s, [], []] }
+        }
         TILEPARITY_PATCH_SWEEP(ch_sweep_in)
         ch_sweep = TILEPARITY_PATCH_SWEEP.out.tables
         ch_versions = ch_versions.mix(TILEPARITY_PATCH_SWEEP.out.versions.first())
+
+        // one summary per scale with every Visium HD slide (with or without --cluster)
+        ch_sweep_cohort_in = ch_sweep
+            .map { meta, files -> [meta.scale_tag, meta, files] }
+            .groupTuple()
+            .map { tag, metas, files ->
+                [[id: "cohort_mpp${tag}", scale_tag: tag], files.flatten(), samplesTsv(metas.unique { m -> m.id })]
+            }
+        TILEPARITY_PATCH_SWEEP_COHORT(ch_sweep_cohort_in)
+        ch_versions = ch_versions.mix(TILEPARITY_PATCH_SWEEP_COHORT.out.versions.first())
     }
 
     // ---- optional: clustering of every view, per slide and scale ------------------------------------
@@ -158,10 +187,9 @@ workflow TILEPARITY {
             ch_versions = ch_versions.mix(TILEPARITY_GALLERY.out.versions.first())
         }
 
-        // one summary per scale with every slide (and the patch sweep when it ran)
+        // one summary per scale with every slide
         if (params.cohort_summary) {
             ch_cohort_in = TILEPARITY_CLUSTER.out.cohort
-                .mix(ch_sweep)
                 .map { meta, files -> [meta.scale_tag, meta, files] }
                 .groupTuple()
                 .map { tag, metas, files ->

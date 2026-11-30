@@ -187,8 +187,8 @@ def line_chart(series: list[dict], x_label: str, y_label: str, size: tuple[int, 
                y_range: tuple[float, float] | None = None, x_ticks: list[float] | None = None,
                log_x: bool = False, v_lines: list[tuple[float, str]] | None = None) -> Image.Image:
     """Simple line chart. Each series: {"name", "x", "y", optional "lo"/"hi" band, optional
-    "colour" (default: the next colour of SERIES)}. ``v_lines``: (x, label) vertical dashed
-    markers."""
+    "colour" (default: the next colour of SERIES), optional "dash": True for a dashed line}.
+    ``v_lines``: (x, label) vertical dashed markers."""
     W, H = size
     left, right, top, bottom = 70, 20, 30, 60
     fnt, small = font(13), font(12)
@@ -245,10 +245,33 @@ def line_chart(series: list[dict], x_label: str, y_label: str, size: tuple[int, 
             img.paste(band, (0, 0), band)
             draw = ImageDraw.Draw(img)
         X, Y = px(x, s["y"])
-        draw.line(list(zip(X, Y)), fill=colour, width=3)
-        for a, b in zip(X, Y):
+        pts = [(float(a), float(b)) for a, b in zip(X, Y) if np.isfinite(a) and np.isfinite(b)]
+        if s.get("dash"):
+            _dashed(draw, pts, colour)
+        elif len(pts) > 1:
+            draw.line(pts, fill=colour, width=3)
+        for a, b in pts:
             draw.ellipse([a - 3, b - 3, a + 3, b + 3], fill=colour)
     return img
+
+
+def _dashed(draw, pts: list[tuple[float, float]], colour, dash: float = 9.0, gap: float = 6.0, width: int = 3) -> None:
+    """A polyline drawn as dashes of ``dash`` pixels separated by ``gap`` pixels."""
+    on, left = True, dash
+    for (xa, ya), (xb, yb) in zip(pts[:-1], pts[1:]):
+        seg = float(np.hypot(xb - xa, yb - ya))
+        t = 0.0
+        while seg > 0 and t < seg:
+            step = min(left, seg - t)
+            if on:
+                a, b = t / seg, (t + step) / seg
+                draw.line([(xa + a * (xb - xa), ya + a * (yb - ya)), (xa + b * (xb - xa), ya + b * (yb - ya))],
+                          fill=colour, width=width)
+            t += step
+            left -= step
+            if left <= 1e-9:
+                on = not on
+                left = dash if on else gap
 
 
 def mask_overlay(thumb: np.ndarray, mask: np.ndarray, colour=(0, 158, 115), alpha: float = 0.45,

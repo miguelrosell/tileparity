@@ -103,13 +103,28 @@ With `--expression_thin_to`, `cluster.json` records the thinning (`expression_th
 
 * `<id>.gallery_<view>.png`: for every view, the most typical tiles of every cluster at the k shown (Leiden when computed) and the tiles at both ends of principal components 1–3, cut from Process 1's image.
 
-## `<sample>/mpp<scale>/patch_sweep/` — patch size of fastLBP (with `--patch_sweep`, Visium HD)
+## `<sample>/mpp<scale>/patch_sweep/` — patch size, LBP radius and image context (with `--patch_sweep`, Visium HD)
 
-* `<id>.patch_sweep.tsv`: one row per patch size: `size_um`, `cells_per_side`, `patch_px`, `n_patches`, `n_radii`, `max_radius_px`, `molecules_median` (molecules per patch), `r2_full` (expression's components from LBP) with `r2_full_ci_low`/`_high`, `r2_half` (half B from LBP), `r2_ceiling` (the share of half B's variance the two halves share; until 0.7.0 half B from half A), `fraction` (= `r2_half` / `r2_ceiling`, the share of the reachable) and `fraction_se`, `n_folds`, `ari_k<k>`; since 0.7.1 also `n_genes`, `r2_genes_mean`, `ceiling_genes_mean` and `fraction_genes` (the genes followed one by one: sum of their R² / sum of their ceilings).
-* `<id>.patch_sweep_radius.tsv`: the same with one radius at a time (`size_um`, `radius_px`, `r2_half`, `fraction`).
-* `<id>.patch_sweep_genes.tsv.gz` (0.7.1): per size and gene of the fixed list: `r2_half` (the gene of half B from LBP), `ceiling` (its correlation between the halves) and `fraction` (only where the ceiling is at least 0.1).
-* `<id>.patch_sweep_genes_small_vs_large.tsv` (0.7.1): per gene measured at every small size: `fraction_small` (mean over sizes up to 32 µm), `fraction_large` (from 176 µm), `difference` (positive: relatively better with small patches), `ceiling_small`.
-* `<id>.patch_sweep.json`: parameters, status, the genes followed and the sweet spot (the smallest size within one standard error of the largest `fraction`); `<id>.patch_sweep.png`: the figure.
+Descriptors (`descriptor` column): `lbp_small`, `lbp_medium`, `lbp_large` (LBP of the patch, one radius band), `lbp_all` (LBP of the patch, every radius), `lbp_tile` (LBP of the tile or tiles holding the patch), `lbp_all_tile` (both), `uni_tokens` (UNI2-h patch tokens of the patch), `uni_tile` (UNI2-h class token of the tile), `uni_tokens_tile` (both), `joint` (LBP and UNI2-h together). Method: [design.md](design.md#optional-patch-size-lbp-radius-and-image-context---patch_sweep).
+
+* `<id>.patch_sweep.tsv`: one row per patch size and descriptor: `size_um`, `descriptor`, `extractor`, `context` (patch, tile or both), `radii_px`, `image_um` (side of the image square that LBP of the patch uses: the patch plus the largest radius on every side), `cells_per_side`, `patch_px`, `n_patches`, `n_predictors`, `molecules_median` (molecules per patch), `r2_full` (the expression's components) with `r2_full_ci_low`/`_high`, `r2_half` (half B), `r2_ceiling` (the share of half B's variance the two halves share), `fraction` (= `r2_half` / `r2_ceiling`, the share of the reachable) and `fraction_se`, `n_folds`, `n_genes`, `r2_genes_mean`, `ceiling_genes_mean`, `fraction_genes` (the genes followed one by one: sum of their R² / sum of their ceilings), `ari_k<k>` (single descriptors).
+* `<id>.patch_sweep_radius.tsv`: LBP of the patch with one radius at a time: `size_um`, `radius_px`, `radius_um`, `r2_half`, `r2_ceiling`, `fraction`.
+* `<id>.patch_sweep_partition.tsv`: per size, LBP (`lbp_all_tile`) against UNI2-h (`uni_tokens_tile`): `r2_lbp`, `r2_uni2h`, `r2_joint`, `only_lbp`, `shared`, `only_uni2h` (R² of half B) and the same divided by the ceiling (`share_*`); `genes_compared` (ceiling ≥ 0.1), `genes_lbp_at_least_uni2h`, `genes_lbp_adds` (R² of both − R² of UNI2-h ≥ 5 % of the gene's ceiling).
+* `<id>.patch_sweep_genes.tsv.gz`: per size, descriptor and gene of the fixed list: `r2_half`, `ceiling` (the gene's correlation between the halves) and `fraction` (only where the ceiling is at least 0.1).
+* `<id>.patch_sweep_genes_lbp_vs_uni.tsv.gz`: per size and gene: `ceiling`, `r2_lbp`, `r2_uni2h`, `r2_joint`, `only_lbp`, `shared`, `only_uni2h`, `share_lbp`, `share_uni2h`, `share_only_lbp`.
+* `<id>.patch_sweep_genes_small_vs_large.tsv`: per descriptor and gene measured at every small size: `fraction_small` (mean over sizes up to 32 µm), `fraction_large` (from 176 µm), `difference` (positive: relatively better with small patches), `ceiling_small`.
+* `<id>.patch_sweep.json`: parameters, status, the radii and bands, whether UNI2-h was used, the genes followed, the sweet spot of every descriptor, the best LBP descriptor per size, the partition per size and the R² at the tile size (to compare with the main analysis); `<id>.patch_sweep.png` (descriptors, radius bands, every radius, partition, genes, clusters) and `<id>.patch_sweep_genes.png` (genes one by one: LBP against UNI2-h at small sizes and at the tile size, small against large patches).
+* `<id>.uni2h_cells.lineage.json`: provenance of the UNI2-h tokens per cell (`UNI2H_CELLS`). The tokens themselves (`uni2h_cells.h5`, about 1.6 GB per slide: cells × 1536 in half precision, and the class token of every kept tile) stay in Nextflow's work folder.
+
+## `cohort/mpp<scale>/` — the patch sweep of every Visium HD slide (with `--patch_sweep`; with or without `--cluster`)
+
+* `cohort_mpp<scale>.patch_sweep.tsv`: every slide's `patch_sweep.tsv`, with the samplesheet metadata.
+* `cohort_mpp<scale>.patch_sweep_mean.tsv`: per descriptor and size, the mean, standard deviation, lowest and highest over the slides of `fraction`, `fraction_genes`, `r2_full`, `r2_half` and `r2_ceiling`, and the number of slides.
+* `cohort_mpp<scale>.patch_sweep_radius.tsv`: per radius and size, the mean share of the reachable.
+* `cohort_mpp<scale>.patch_sweep_partition.tsv`: every slide's partition, with the metadata.
+* `cohort_mpp<scale>.patch_sweep_genes_lbp_vs_uni.tsv`: per gene and size, the slides where it is measured, where LBP is at least as good as UNI2-h and where LBP adds to UNI2-h, and the mean shares.
+* `cohort_mpp<scale>.patch_sweep_genes_small_vs_large.tsv`: per descriptor and gene, on how many slides it is predicted relatively better with small patches.
+* `cohort_mpp<scale>.patch_sweep.png` and `cohort_mpp<scale>.patch_sweep_cohort.json` (sweet spots of the mean, mean partition, the genes for which LBP adds to UNI2-h or does at least as well on every slide).
 
 ## `cohort/mpp<scale>/` — every slide together (with `--cluster`, `--cohort_summary`)
 
@@ -122,8 +137,7 @@ With `--expression_thin_to`, `cluster.json` records the thinning (`expression_th
 * `cohort_mpp<scale>.gene_partition.tsv`: per slide, pair of views and group of genes (`all`, `well_measured`: reliability ≥ 0.5), the mean over the genes of `only_a`, `shared`, `only_b`, `r2_joint`, `not_explained` and `reliability` (since 0.7.1; until 0.7.0 sums over the genes that beat the null and their shares).
 * `cohort_mpp<scale>.domains.tsv` (with `--markers`): per slide and method, the expression domains at the k shown with the F1 of every view and their best markers, to name the domains across slides.
 * `cohort_mpp<scale>.texture_genes.tsv.gz` (with `--texture_genes`): per feature and gene, the slides tested, the median rho and the slides with q < 0.05 of each sign.
-* `cohort_mpp<scale>.patch_sweep.tsv`: the patch sweeps of every slide (when run); `cohort_mpp<scale>.patch_sweep_genes.tsv` (0.7.1): per gene, on how many slides it is predicted relatively better with small patches.
-* figures (`agreement`, `ari_by_k`, `ari_by_k_corrected`, `stability`, `f1`, `redundancy`, `relevance`, `partition`, `gene_partition`, `texture_genes`, `groups`, `patch_sweep`) and `cohort_mpp<scale>.report.html`, one page with every figure, the key table, the expression domains and links to every slide's figures.
+* figures (`agreement`, `ari_by_k`, `ari_by_k_corrected`, `stability`, `f1`, `redundancy`, `relevance`, `partition`, `gene_partition`, `texture_genes`, `groups`) and `cohort_mpp<scale>.report.html`, one page with every figure, the key table, the expression domains and links to every slide's figures.
 
 ## `export/mpp<scale>/`
 

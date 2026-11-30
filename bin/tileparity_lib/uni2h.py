@@ -184,3 +184,67 @@ def embed(
     info = {"device": device, "precision": precision if dtype is not None else "fp32",
             "torch": torch.__version__, "batch_size": batch_size}
     return out, info
+
+
+# ---- patch tokens on a grid of cells (patch sweep, 0.7.2) ---------------------------------------------------
+TOKEN_PX = 14  # UNI2-h cuts its 224 px input into 16 x 16 tokens of 14 px
+
+
+def token_cell_weights(tile_px: int = 224, cell_px: int = 16, token_px: int = TOKEN_PX) -> np.ndarray:
+    """(cells x tokens) weights that turn UNI2-h's patch tokens (row-major 16 x 16 grid of
+    ``token_px`` pixels) into one vector per square cell of ``cell_px`` pixels (row-major
+    grid, ``tile_px / cell_px`` a side): the share of the cell's area that each token covers,
+    so every row sums to 1 (an area-weighted mean). Cells and tokens are not aligned (16 px
+    cells, 14 px tokens), so a cell takes up to 2 x 2 tokens."""
+    if tile_px % cell_px or tile_px % token_px:
+        raise ValueError(f"cells of {cell_px} px and tokens of {token_px} px must divide the {tile_px} px tile")
+    k, t = tile_px // cell_px, tile_px // token_px
+    a0 = np.arange(k)[:, None] * cell_px
+    b0 = np.arange(t)[None, :] * token_px
+    overlap = np.clip(np.minimum(a0 + cell_px, b0 + token_px) - np.maximum(a0, b0), 0, None) / cell_px
+    return np.kron(overlap, overlap)
+
+
+def embed_cells(image_path: str, tiles: pd.DataFrame, model, cell_px: int, write_batch, device: str = "auto",
+                precision: str = "fp16", batch_size: int = 32, num_workers: int = 4) -> dict:
+    """UNI2-h on every tile of ``tiles`` (224 px, as :func:`embed`); for every batch calls
+    ``write_batch(start, cells, cls)`` with the tiles' patch tokens pooled onto their cells
+    (tiles*cells x 1536, cells row-major inside a tile, see :func:`token_cell_weights`) and
+    their class tokens (tiles x 1536, the vector of :func:`embed`). Tokens are the output of
+    the last block after the final layer norm (``forward_features``), as the class token."""
+    import torch
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("--device cuda requested but no CUDA device is visible (enable the 'gpu' profile?)")
+    dtype = {"fp32": None, "fp16": torch.float16, "bf16": torch.bfloat16}[precision]
+    if device == "cpu" and dtype is torch.float16:
+        dtype = None
+    model = model.to(device).eval()
+    W = torch.from_numpy(token_cell_weights(224, cell_px)).float().to(device)  # cells x tokens
+    n_prefix = int(getattr(model, "num_prefix_tokens", 1))
+    dataset = TileDataset(image_path, tiles, 224)
+    loader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+                                         multiprocessing_context="spawn" if num_workers > 0 else None,
+                                         pin_memory=device == "cuda")
+    start = 0
+    with torch.inference_mode():
+        for batch in loader:
+            batch = batch.to(device, non_blocking=True)
+            if dtype is not None:
+                with torch.autocast(device_type=device, dtype=dtype):
+                    tokens = model.forward_features(batch)
+            else:
+                tokens = model.forward_features(batch)
+            tokens = tokens.float()
+            cls = tokens[:, 0]
+            patch = tokens[:, n_prefix:]  # batch x 256 x 1536
+            if patch.shape[1] != W.shape[1]:
+                raise ValueError(f"UNI2-h returned {patch.shape[1]} patch tokens, expected {W.shape[1]}")
+            cells = torch.einsum("ct,btd->bcd", W, patch).reshape(-1, patch.shape[2])
+            write_batch(start, cells.cpu().numpy(), cls.cpu().numpy())
+            start += len(batch)
+    return {"device": device, "precision": precision if dtype is not None else "fp32", "torch": torch.__version__,
+            "batch_size": batch_size, "prefix_tokens": n_prefix}
+
