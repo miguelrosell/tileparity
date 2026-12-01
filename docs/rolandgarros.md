@@ -738,6 +738,15 @@ squeue -u $USER                                  # ONE job
 tail -n 15 tp_074_<job number>.log              # now and then; the job ends when squeue shows nothing
 ```
 
+**Everything in one folder (recommended once section 17 has finished).** To have the clustering, relevance, markers, texture genes, the sweep and the canonical correlation together in `results_v074`, under one map, add the options of sections 15 and 16 to the same script: replace the line `    --patch_sweep --cca --skip_anndata --skip_spe \` by
+
+```
+    --qc_umap --cluster --redundancy --relevance --markers --texture_genes \
+    --patch_sweep --cca \
+```
+
+Then the clustering step (4 slides), the galleries, the cohort summaries and the exports run again as well (the version changed), probably two to four hours in all. The thinned run of sections 15 and 16 (`results_v071_thin1000`) need not be repeated: 0.7.4 changes nothing of the clustering step but its folders, and `tp_index.py` maps the old folder too.
+
 The options are those of section 17. Because the version changed, the sweep, the canonical correlation and their cohort summaries run again (the sweep is most of the time: probably one to three hours); `TILEPARITY_PREPARE`, `TILEPARITY_CHANNELS`, `FASTLBP_EXTRACT`, `UNI2H_EMBED`, `TILEPARITY_AGGREGATEST` and `UNI2H_CELLS` must say `cached`. At the end the log says `tileparity: map of the results written to .../results_v074/index.html`. If it says instead that the map was not written, write it with the command the log gives (`python3 $TP/tileparity/bin/tp_index.py results_v074`).
 
 **The map of the earlier results** (no run needed, a few seconds each; it reads their old folder names):
