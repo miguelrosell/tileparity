@@ -700,18 +700,38 @@ ls -lh tp_v073.tgz
 
 From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v073.tgz ~/`.
 
-## 18. tileparity 0.7.4: results by analysis, the map, and the canonical correlation at every size
+## 18. tileparity 0.7.4: everything again, by analysis, with the map
 
-0.7.4 changes no method and no number of the earlier analyses (the patch sweep's tables are byte-identical to 0.7.3's on the same slide). It adds three things: results in one folder per analysis (`1_prepare` ... `9_texture_genes`, `galleries`, with the sensitivity checks in `sensitivity/`), `index.html` at the top of every results folder (the map: pick a slide or the cohort, then an analysis), and, in the patch sweep, the canonical correlation at every patch size from 8 to 224 µm; the canonical correlation (`--cca`) gains one column (`cv_least_squares`, the 'only' parts with least squares). So a 0.7.4 run gives everything a 0.7.3 run gives, and more.
+0.7.4 changes no method and no number of the earlier analyses (the patch sweep's tables are byte-identical to 0.7.3's on the same slide). It adds results in one folder per analysis (`1_prepare` ... `9_texture_genes`, `galleries`, with the sensitivity checks in `sensitivity/`), `index.html` at the top of every results folder (the map: pick a slide or the cohort, then an analysis), the canonical correlation at every patch size from 8 to 224 µm, and one column in the canonical correlation (`cv_least_squares`). Here everything of sections 16 and 17 runs again with 0.7.4 into one results folder (and its thinned twin), after the results of section 17 have been saved.
 
-**Which run.** If the job of section 17 (`tp_073`) has not started yet (`squeue -u $USER` shows it as `PD`), cancel it and run 0.7.4 instead: `scancel <job number>`, then the commands below. If it is running (`R`), let it finish first: never `git pull` while a job of this folder runs (its next tasks would read the new code). In both cases the steps before the sweep come from the cache.
+**1. Save the results of section 17** (the job must have ended):
 
 ```bash
 source $HOME/tileparity/env.sh
 cd $TP/runs/four_samples
 squeue -u $USER                                  # empty: nothing of this folder is running
+sacct -j <job number of tp_073> --format=JobID,State,Elapsed,MaxRSS   # COMPLETED
+tail -n 5 tp_073_*.log                           # "tileparity finished: results in results_v073"
+tar czf tp_v073.tgz --exclude='*.h5' --exclude='*.h5ad' --exclude='*.rds' --exclude='*.tif' \
+    results_v073 tp_073_*.log run_v073.sbatch samplesheet.csv
+ls -lh tp_v073.tgz
+```
+
+From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v073.tgz ~/` and `cd ~ && tar xzf tp_v073.tgz` (it makes `~/results_v073`).
+
+**2. Update the code and draw the map of the earlier results** (a few seconds each; it reads their old folder names):
+
+```bash
 git -C $TP/tileparity pull
 git -C $TP/tileparity log -1 --oneline          # "tileparity 0.7.4: ..." or later
+for r in results_v070 results_v071 results_v073; do [ -d $r ] && python3 $TP/tileparity/bin/tp_index.py $r; done
+```
+
+To have the map of section 17's results on the laptop too: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/results_v073/index.html ~/results_v073/` and open `~/results_v073/index.html` in the browser.
+
+**3. Everything with 0.7.4**: the two runs of section 16 (all slides and analyses; then the counts thinned to 1,000 molecules per tile) with the patch sweep and the canonical correlation of section 17.
+
+```bash
 cat > run_v074.sbatch <<'EOF_SBATCH'
 #!/bin/bash
 #SBATCH --job-name=tp_074
@@ -725,53 +745,41 @@ source $HOME/tileparity/env.sh
 cd $SLURM_SUBMIT_DIR
 printf 'executor {\n    cpus = %s\n    memory = "%s MB"\n}\n' "$SLURM_CPUS_PER_TASK" "$SLURM_MEM_PER_NODE" > job.config
 nvidia-smi
-nextflow run $TP/tileparity -profile conda,gpu -c job.config --input samplesheet.csv -w work \
+COMMON="-profile conda,gpu -c job.config --input samplesheet.csv -w work \
     --max_cpus 32 --max_memory 120.GB --max_time 24.h \
     --uni2h_weights $TP/models/uni2h/pytorch_model.bin --uni2h_batch_size 64 \
-    --scales_mpp 0.5 --mask_compare --min_tissue_extract 0.3 \
+    --scales_mpp 0.5 --mask_compare --min_tissue_extract 0.3 --qc_umap \
     --lbp_channels rgb,rgb_he,he,h,e \
-    --patch_sweep --cca --skip_anndata --skip_spe \
-    --outdir results_v074 -resume
+    --cluster --redundancy --relevance --markers --texture_genes --cca"
+nextflow run $TP/tileparity $COMMON --outdir results_v074 --patch_sweep -resume
+nextflow run $TP/tileparity $COMMON --outdir results_v074_thin1000 --expression_thin_to 1000 \
+    --cluster_gallery false --skip_anndata --skip_spe -resume
 EOF_SBATCH
+grep -c "results_v074" run_v074.sbatch          # 2
 sbatch run_v074.sbatch
-squeue -u $USER                                  # ONE job
+squeue -u $USER                                  # ONE job; submit only once
 tail -n 15 tp_074_<job number>.log              # now and then; the job ends when squeue shows nothing
 ```
 
-**Everything in one folder (recommended once section 17 has finished).** To have the clustering, relevance, markers, texture genes, the sweep and the canonical correlation together in `results_v074`, under one map, add the options of sections 15 and 16 to the same script: replace the line `    --patch_sweep --cca --skip_anndata --skip_spe \` by
+In the log of the first run, `TILEPARITY_PREPARE`, `TILEPARITY_CHANNELS`, `FASTLBP_EXTRACT`, `UNI2H_EMBED`, `TILEPARITY_AGGREGATEST` and `UNI2H_CELLS` must say `cached` (if one runs again, an option differs from the earlier runs: it still works, only slower). Because the version changed, the clustering step (4 slides), the patch sweep (3 Visium HD slides, the slowest step), the canonical correlation, the galleries, the exports, the QC page and the cohort summaries run again; the second run repeats the clustering step, the canonical correlation and their cohort summaries on thinned counts. Probably three to five hours in all. Each run ends with `tileparity: map of the results written to .../index.html`; if it says instead that the map was not written, run the command it gives. When the job has ended: `sacct -j <job number> --format=JobID,State,Elapsed,MaxRSS`.
 
-```
-    --qc_umap --cluster --redundancy --relevance --markers --texture_genes \
-    --patch_sweep --cca \
-```
+**4. What to look at**: `results_v074/index.html` first. On its first page, which analysis exists for every slide (with the reason when one was not computed); then the cohort:
 
-Then the clustering step (4 slides), the galleries, the cohort summaries and the exports run again as well (the version changed), probably two to four hours in all. The thinned run of sections 15 and 16 (`results_v071_thin1000`) need not be repeated: 0.7.4 changes nothing of the clustering step but its folders, and `tp_index.py` maps the old folder too.
+0. `8. Patch size and radius`: `patch_sweep_cca.png`. a, how alike UNI2-h and LBP are at each size (axis 1 above its null?); b, how many directions they share and how many each sees of the expression beyond the other; c, how much expression the 'UNI2-h beyond LBP' axes carry, from one cell (8 µm) to 224 µm; d, the 'only' parts by subtraction, on residuals and with least squares (where the solid line meets the light one, the subtraction is sound). Then `patch_sweep.png` and each slide's figures.
+1. `7. Canonical correlation`: `cca.png`, and each slide's `cca.png` e with the least-squares bars.
+2. `Cohort overview`: `report.html` and the key numbers; `4. Clustering` to `6. Relevance` and `9. Texture and genes` as in section 16. The numbers should equal those of `results_v071` (no method has changed since, and the seeds are the same): a difference is worth a look.
+3. The same pages of `results_v074_thin1000/index.html`: what holds at the depth of the skin slides.
 
-The options are those of section 17. Because the version changed, the sweep, the canonical correlation and their cohort summaries run again (the sweep is most of the time: probably one to three hours); `TILEPARITY_PREPARE`, `TILEPARITY_CHANNELS`, `FASTLBP_EXTRACT`, `UNI2H_EMBED`, `TILEPARITY_AGGREGATEST` and `UNI2H_CELLS` must say `cached`. At the end the log says `tileparity: map of the results written to .../results_v074/index.html`. If it says instead that the map was not written, write it with the command the log gives (`python3 $TP/tileparity/bin/tp_index.py results_v074`).
-
-**The map of the earlier results** (no run needed, a few seconds each; it reads their old folder names):
-
-```bash
-cd $TP/runs/four_samples
-for r in results_v070 results_v071 results_v073; do [ -d $r ] && python3 $TP/tileparity/bin/tp_index.py $r; done
-```
-
-**What to look at:** `results_v074/index.html` first. On its first page, which analysis exists for every slide (with the reason when one was not computed); then:
-
-0. Cohort, `8. Patch size and radius`: `cohort_mpp0.5000.patch_sweep_cca.png`. a, how alike UNI2-h and LBP are at each size (axis 1 above its null?); b, how many directions they share and how many each sees of the expression beyond the other; c, how much expression the 'UNI2-h beyond LBP' axes carry, from one cell (8 µm) to 224 µm; d, the 'only' parts by subtraction, on residuals and with least squares (where the solid line meets the light one, the subtraction is sound). Then the same figure of each slide.
-1. Cohort, `7. Canonical correlation`: as in section 17, now with the least-squares bars in each slide's `cca.png` e.
-2. Cohort, `8. Patch size and radius`: `cohort_mpp0.5000.patch_sweep.png` (unchanged from 0.7.3).
-
-**Package and send** (on wimbledon, then from the laptop):
+**5. Package and send**:
 
 ```bash
 cd $TP/runs/four_samples
 tar czf tp_v074.tgz --exclude='*.h5' --exclude='*.h5ad' --exclude='*.rds' --exclude='*.tif' \
-    results_v074 tp_074_*.log run_v074.sbatch samplesheet.csv
+    results_v074 results_v074_thin1000 tp_074_*.log run_v074.sbatch samplesheet.csv
 ls -lh tp_v074.tgz
 ```
 
-From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v074.tgz ~/`, unpack it and open `results_v074/index.html` in the browser (all its links are relative, so it works from any folder).
+From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v074.tgz ~/`, `cd ~ && tar xzf tp_v074.tgz`, and open `results_v074/index.html` in the browser (all its links are relative, so it works from any folder).
 
 ## Route B: containers (Apptainer or Singularity)
 
