@@ -35,9 +35,12 @@ What is computed (set ``keep``, the components of the clustering: 50 per view):
 4. 'Only' parts computed two ways: by subtraction, R^2(both) - R^2(other view) (ridge,
    cross-validated, as ``--relevance``), and directly, as the R^2 of the expression left over
    after the other view, predicted from what is left of the view (ridge), times the share of
-   the expression left over. With least squares on the same tiles the two are identical
-   (Frisch-Waugh-Lovell theorem: the increase in R^2 when a set of predictors is added is the
-   squared semipartial correlation of that set); out of sample they should agree closely.
+   the expression left over. With least squares the two are identical (Frisch-Waugh-Lovell
+   theorem: the increase in R^2 when a set of predictors is added is the squared semipartial
+   correlation of that set), in sample and, fold by fold, out of sample too; so the
+   cross-validated least-squares value (0.7.4, ``cv_least_squares``) is the reference both
+   routes reduce to without a penalty, and a gap between the two ridge routes comes from the
+   penalty (the second route mixes least squares and ridge), not from subtracting R^2 values.
 5. Genes of the axes: the correlation of every gene (z-scores of the most variable genes) with
    the in-sample variates of the first shared axes (UNI2-h side) and of the first partial axes
    (expression side), so that every axis can be named.
@@ -62,7 +65,7 @@ ANALYSES = {
 # that the axis adds beyond the other view.
 AXIS_COLUMNS = ["analysis", "axis", "rho_in_sample", "rho_cv", "rho_null_mean", "rho_null_p95", "p_null", "null_n",
                 "r2_a_axis", "r2_a_cumulative", "r2_b_axis", "r2_b_cumulative"]
-PART_COLUMNS = ["part", "view", "given", "by_subtraction", "by_residuals", "in_sample_subtraction",
+PART_COLUMNS = ["part", "view", "given", "by_subtraction", "by_residuals", "cv_least_squares", "in_sample_subtraction",
                 "in_sample_residuals"]
 GENE_COLUMNS = ["analysis", "axis", "side", "sign", "rank", "gene_id", "gene_name", "correlation"]
 
@@ -250,13 +253,32 @@ def axis_r2(X: np.ndarray, Y: np.ndarray, E: np.ndarray, folds: np.ndarray, Z: n
 
 
 # ---- 'only' parts two ways ---------------------------------------------------------------------------------------
+def cv_r2_least_squares(P: np.ndarray, E: np.ndarray, folds: np.ndarray) -> float:
+    """Cross-validated R^2 of E from P by least squares (with intercept), as a share of E's whole
+    variation: no penalty, the reference both routes of :func:`only_two_ways` reduce to."""
+    P, E = np.asarray(P, float), np.asarray(E, float)
+    pred = np.zeros_like(E)
+    for f in np.unique(folds):
+        te = folds == f
+        tr = ~te
+        b = np.linalg.lstsq(np.hstack([np.ones((int(tr.sum()), 1)), P[tr]]), E[tr], rcond=None)[0]
+        pred[te] = np.hstack([np.ones((int(te.sum()), 1)), P[te]]) @ b
+    return R.r2_scores(E, pred)[0]
+
+
 def only_two_ways(X: np.ndarray, Z: np.ndarray, E: np.ndarray, folds: np.ndarray) -> dict:
     """What X predicts of E beyond Z, two ways, cross-validated with the same folds:
     ``by_subtraction`` = R^2(X and Z) - R^2(Z) (ridge, as ``--relevance``);
     ``by_residuals`` = the R^2 of E's residual on Z predicted from X's residual on Z (ridge on
     the training tiles, residuals by least squares on the training tiles), times the share of
-    E's variation that the residual keeps. The in-sample least-squares values of both (equal,
-    by the Frisch-Waugh-Lovell theorem) are given as a check of the computation."""
+    E's variation that the residual keeps.
+    ``cv_least_squares``: both routes with least squares throughout, cross-validated. Then they
+    are the same number even out of sample: in every fold the joint least-squares fit predicts the
+    held-out tiles exactly as the fit on residuals does (Frisch-Waugh-Lovell), so the routes can
+    only differ through the penalty. A gap between ``by_subtraction`` and ``by_residuals`` comes
+    from the mix of least squares and ridge in the second route (its baseline, Z by least
+    squares, is weaker out of sample than Z by ridge), not from the subtraction. The in-sample
+    least-squares values of both routes (equal) are given as a check of the computation."""
     from sklearn.linear_model import RidgeCV
 
     X, Z, E = np.asarray(X, float), np.asarray(Z, float), np.asarray(E, float)
@@ -285,8 +307,9 @@ def only_two_ways(X: np.ndarray, Z: np.ndarray, E: np.ndarray, folds: np.ndarray
     Xr, _ = residualise(Z, Z[:1], X, X[:1])
     fit = Xr @ np.linalg.lstsq(Xr, Er, rcond=None)[0]
     in_res = (float((Er**2).sum()) - float(((Er - fit) ** 2).sum())) / sst
-    return {"by_subtraction": float(by_sub), "by_residuals": float(by_res), "in_sample_subtraction": float(in_sub),
-            "in_sample_residuals": float(in_res)}
+    cv_ls = cv_r2_least_squares(np.hstack([X, Z]), E, folds) - cv_r2_least_squares(Z, E, folds)
+    return {"by_subtraction": float(by_sub), "by_residuals": float(by_res), "cv_least_squares": float(cv_ls),
+            "in_sample_subtraction": float(in_sub), "in_sample_residuals": float(in_res)}
 
 
 # ---- in-sample axes (maps and genes) -----------------------------------------------------------------------------
@@ -395,17 +418,19 @@ def run(scores: dict, tiles: pd.DataFrame, mpp: float | None, view_a: str = "UNI
     pa, _ = R.cross_predict(A_, E, folds)
     pb, _ = R.cross_predict(B_, E, folds)
     r2a, r2b = R.r2_scores(E, pa)[0], R.r2_scores(E, pb)[0]
+    lsa, lsb = cv_r2_least_squares(A_, E, folds), cv_r2_least_squares(B_, E, folds)
     oa, ob = only_two_ways(A_, B_, E, folds), only_two_ways(B_, A_, E, folds)
     parts = pd.DataFrame([
         {"part": "only", "view": view_a, "given": view_b, **oa},
         {"part": "only", "view": view_b, "given": view_a, **ob},
         {"part": "shared", "view": f"{view_a} and {view_b}", "given": "",
          "by_subtraction": r2a - oa["by_subtraction"], "by_residuals": r2a - oa["by_residuals"],
-         "in_sample_subtraction": np.nan, "in_sample_residuals": np.nan},
+         "cv_least_squares": lsa - oa["cv_least_squares"], "in_sample_subtraction": np.nan,
+         "in_sample_residuals": np.nan},
         {"part": "alone", "view": view_a, "given": "", "by_subtraction": r2a, "by_residuals": r2a,
-         "in_sample_subtraction": np.nan, "in_sample_residuals": np.nan},
+         "cv_least_squares": lsa, "in_sample_subtraction": np.nan, "in_sample_residuals": np.nan},
         {"part": "alone", "view": view_b, "given": "", "by_subtraction": r2b, "by_residuals": r2b,
-         "in_sample_subtraction": np.nan, "in_sample_residuals": np.nan},
+         "cv_least_squares": lsb, "in_sample_subtraction": np.nan, "in_sample_residuals": np.nan},
     ])[PART_COLUMNS]
 
     # in-sample axes for the maps and the genes

@@ -1,8 +1,34 @@
 # Outputs
 
+## Where everything is (since 0.7.4)
+
+`<outdir>/index.html` is the map of the results: pick a slide (or the cohort) and an analysis to see the question it answers, the figures in reading order, the tables with one line each on what they hold, and the reason when a step was not computed (`bin/tp_index.py`, written when a run ends; `python3 bin/tp_index.py <outdir>` writes it again, also for results of earlier versions). The folders:
+
+```
+<outdir>/
+├── index.html                      the map of everything
+├── <sample>/mpp<scale>/
+│   ├── 1_prepare/                  image, tissue mask, tiles (Process 1)
+│   ├── 2_features/                 stain channels, LBP, UNI2-h (Processes 1b, 2a, 2b)
+│   ├── 3_expression/               expression per tile (Process 3)
+│   ├── 4_clustering/               clusters, agreement, F1, stability, domain markers (--cluster, --markers)
+│   ├── 5_redundancy/               --redundancy
+│   ├── 6_relevance/                --relevance
+│   ├── 7_cca/                      --cca
+│   ├── 8_patch_sweep/              --patch_sweep (Visium HD)
+│   ├── 9_texture_genes/            --texture_genes
+│   └── galleries/                  typical tiles of every cluster
+│   (4_, 5_, 6_, 9_: the tile set 'extended', a sensitivity check, in a sensitivity/ folder inside)
+├── cohort/mpp<scale>/              report.html, key numbers, long table, groups at the top;
+│   ├── 4_clustering/ ... 9_texture_genes/   the cohort figures and tables of every analysis
+├── qc/mpp<scale>/, export/mpp<scale>/, pipeline_info/
+```
+
+Until 0.7.3 the slide folders were `prepare/`, `channels/`, `lbp/`, `uni2h/`, `st/`, `cluster/` (clustering, redundancy, relevance, markers and texture genes together), `gallery/`, `cca/` and `patch_sweep/`, and the cohort folder was flat; the file names are the same. The sections below name the folders of 0.7.4.
+
 `<id>` is `<sample>_mpp<scale>`, e.g. `A_P1_CRC_mpp0.5000`. Every step also writes `<id>.<step>.lineage.json` (command, parameters, software, checksums of inputs and outputs, and the records of every step upstream; see [structure.md](structure.md#lineage-where-every-output-comes-from)). Every PNG figure has a caption underneath that says what it shows, how to read it, its caveats and where it comes from.
 
-## `<sample>/mpp<scale>/prepare/` — Output1
+## `<sample>/mpp<scale>/1_prepare/` — Output1
 
 | file | content |
 |---|---|
@@ -14,18 +40,18 @@
 | `<id>.mask_compare.png`, `.tsv` | with `--mask_compare`: the mask used next to the other methods and finer resolutions; per mask: Otsu threshold, tissue share, Dice overlap with the mask used, tiles gained and lost, agreement with Space Ranger's tissue call |
 | `<id>.prepare.json` | every pixel-size candidate and the value used (`native`), scale factor, image sizes, thumbnail scale factors (`fullres_to_thumbnail`), mask method and threshold, spatial-unit checks, tile counts (`n_extract`, `n_keep`) and drop reasons, all parameters; `"status": "skipped"` when a scale would need upsampling |
 
-## `<sample>/mpp<scale>/channels/` — the input images of both extractors (Process 1b)
+## `<sample>/mpp<scale>/2_features/` — the input images of both extractors (Process 1b)
 
 * `<id>.channels.json`: the input sets that need bands in the channels image (`uni2h_inputs`; `lbp_sets`: `rgb` and `rgb_he` only — H and E are always written, so `he`, `h` and `e` change nothing here; the sets fastLBP computed are in `lbp.h5`), the bands of the channels image, the stain vectors (`stain_vectors`: method `slide` or `standard`, H, E and R = H × E in optical density, the angle between H and E and to the standard vectors, the number of stained pixels used, the share of their squared optical density in the H–E plane, and a `note` when the standard vectors had to be used or H and E are poorly separated), the H/E mapping and the share of pixels above it, and the `rgb_he` summary (median, 90th-percentile and largest share of optical density removed per tile; median change of R, G, B).
 * `<id>.rgb_he_qc.png`: the slide next to its version rebuilt from H and E only, how much each pixel changed (white = unchanged, darkest = 40 levels or more), and the tiles with the median, 90th-percentile and largest change.
 * `<id>.rgb_he_qc.tsv`: per extracted tile, `residual_share` (share of its optical density that `rgb_he` removes), `mean_abs_change` (mean change of R, G and B, in levels of 255) and `changed_fraction` (share of pixels where R, G or B moves by more than 10 levels).
 * `<id>.channels.tif` (with `--publish_images`): the channels image, 8 bits per band, bands in the order listed in `channels.json` (H, E; R, G, B for fastLBP's `rgb`; R_he, G_he, B_he = `rgb_he`).
 
-## `<sample>/mpp<scale>/uni2h/` — Output2a
+## `<sample>/mpp<scale>/2_features/` — Output2a (UNI2-h)
 
 `<id>.uni2h.h5`: `/tile_id` (n) and one block per input set, `/blocks/UNI2H_RGB/X` and `/blocks/UNI2H_RGB_HE/X` (n × 1536, float32; columns `uni2h_rgb_0000`… and `uni2h_rgb_he_0000`…); attributes record the model source, weights checksum, precision, normalisation, the input set and, for `rgb_he`, the stain vectors.
 
-## `<sample>/mpp<scale>/lbp/` — Output2b
+## `<sample>/mpp<scale>/2_features/` — Output2b (LBP)
 
 * `<id>.lbp.h5`: `/tile_id` and one block per channel, `/blocks/LBP_<channel>/X` (n × 1145 raw counts with the default radii; channels R, G, B, R_HE, G_HE, B_HE, H, E as requested by `--lbp_channels`, each computed once; columns named `<channel>_r<R>_p<P>_u<code>`), with `--lbp_center` also `/blocks/LBP_CENTER_<channel>/X` (mean code vector of the central 2 × 2 pixels), and `/blocks/INTENSITY_HE/X` (n × 10). The file attribute `channel_sets` lists the input sets computed (JSON text, e.g. `["rgb", "rgb_he", "he", "h", "e"]`).
 * The exports, the QC page and the clustering build one **view** per input set from these blocks:
@@ -41,11 +67,13 @@
   `LBP_HE`, `LBP_H` and `LBP_E` share the same H and E blocks: `LBP_HE` is `LBP_H` and `LBP_E` side by side. With `--lbp_center`, `LBP_CENTER_RGB`, … follow the same sets. Files written by tileparity 0.4.0 or earlier give the same views as before (`h` and `e` did not exist yet).
 * `<id>.lbp_qc.png`, `.tsv`: the share of each tile's pixels with an irregular pattern, per channel and radius (mean, 10th, 50th and 90th percentile over the extracted tiles).
 
-## `<sample>/mpp<scale>/st/` — Output3
+## `<sample>/mpp<scale>/3_expression/` — Output3
 
 `<id>.counts.h5` (10x-style CSC matrix, genes × tiles; `/matrix/barcodes` holds tile ids; integer counts, or float with `--visium_split fraction`, as the attribute `integer_counts` says), `<id>.counts_summary.tsv` (`n_units_summed`, `units_equiv`, `total_counts`, `n_genes_detected` per tile), `<id>.aggregate.json` (split method and seed, the share of the assigned units' molecules that landed in extracted tiles).
 
-## `<sample>/mpp<scale>/cluster/` — clustering of every view (with `--cluster`)
+## `<sample>/mpp<scale>/4_clustering/` — clustering of every view (with `--cluster`)
+
+The figures and tables of the tile set `extended` (`*_extended.png`) are in `4_clustering/sensitivity/`; those of `--redundancy`, `--relevance` and `--texture_genes`, written by the same step, in `5_redundancy/`, `6_relevance/` and `9_texture_genes/` (with their own `sensitivity/`).
 
 * `<id>.clusters.tsv.gz`: one row per extracted tile: `tile_id`, `in_keep`, `in_extended` (the two tile sets) and the cluster of the tile in every clustering, in columns `<set>_<view>_<method>_k<k>` (e.g. `keep_UNI2H_RGB_leiden_k8`; empty for tiles outside the set). Clusters are numbered from 0, the largest, separately for every view and slide.
 * `<id>.cluster_agreement.tsv`: one row per pair of views, tile set, method and k: `set`, `method`, `k`, `view_a`, `view_b`, `n_tiles`, `k_a` and `k_b` (clusters actually reached), `ari`, `nmi`, `null_moves`, `null_ari_mean`, `null_ari_p05`, `null_ari_p50`, `null_ari_p95` and `p_null` (the spatial null; `NA` without a tile grid) and `ari_corrected` = (ARI − `null_ari_mean`) / (1 − `null_ari_mean`), the share of the way from the agreement of two unrelated maps with the same patchiness (0) to identical partitions (1). Rows with `method` = `leiden_vs_kmeans` compare the two methods on the same view.
@@ -66,7 +94,7 @@ With `--cluster_lbp_recipes hellinger,scanpy,zscore` (a diagnostic), every LBP v
 
 * `<id>.cluster_lbp_recipes_<set>.png`: for every LBP view, its ARI with the reference view by k, one line per preparation (`hellinger`, the default; `scanpy`; `zscore`), Leiden and k-means.
 
-With `--redundancy` (set `keep`; method in [design.md](design.md#optional-redundancy-between-views---redundancy)):
+In `5_redundancy/`, with `--redundancy` (set `keep`; method in [design.md](design.md#optional-redundancy-between-views---redundancy)):
 
 * `<id>.redundancy.tsv`: one row per ordered pair of views: `set`, `predictor`, `target`, `n_tiles`, `n_folds`, `block_um`, `n_pcs_predictor`, `n_pcs_target`, `target_pc_variance` (the share of the target's variance its principal components keep), `r2` (the share of the target's component variance that the predictor predicts, out of sample), `r2_pc1` (of its first component), `r2_pcs1_5` (of its first five, weighted by variance) and `alpha_median` (the ridge penalty).
 * `<id>.redundancy_pcs.tsv.gz`: the R² of every principal component of every target (`pc`, its `variance_share`, `r2`).
@@ -77,7 +105,7 @@ With `--redundancy` (set `keep`; method in [design.md](design.md#optional-redund
 
 Since 0.6.0 `redundancy.tsv` also has `r2_fold_min`, `r2_fold_max`, `r2_fold_sd` (R² of each fold's tiles), `r2_ci_low` and `r2_ci_high` (95 % block-bootstrap interval), `null_moves`, `r2_null_mean`, `r2_null_p95` and `p_null` (the spatial null: the predictor's map moved over the tile grid; since 0.7.1 every null map is a mosaic of a few moves covering almost every tile, fitted on the same tiles as the real map).
 
-With `--relevance` (set `keep`; method in [design.md](design.md#optional-relevance-what-the-image-predicts-of-the-expression---relevance)):
+In `6_relevance/`, with `--relevance` (set `keep`; method in [design.md](design.md#optional-relevance-what-the-image-predicts-of-the-expression---relevance)):
 
 * `<id>.relevance.tsv`: one row per predictor (`kind` = `view`, or `joint` for two views side by side, named `<a>+<b>`): `r2` of the expression's principal components, `r2_pc1` … `r2_pc5` (each component on its own), `r2_ci_low`, `r2_ci_high`, `r2_fold_sd`, for single views the spatial null (`r2_null_mean`, `r2_null_p95`, `p_null`), and the split-half noise ceiling: `r2_half` (half B's components from the view), `r2_ceiling` (since 0.7.1: the share of half B's variance that the two halves share, i.e. that is not sampling noise; until 0.7.0 the R² of half B from half A) and `fraction` = `r2_half` / `r2_ceiling`, the share of the reachable.
 * `<id>.relevance_partition.tsv`: per pair of views A, B: `r2_a`, `r2_b`, `r2_joint` (one regression on the components of both views), `only_a` (= `r2_joint` − `r2_b`), `only_b` (= `r2_joint` − `r2_a`), `shared` (= `r2_a` + `r2_b` − `r2_joint`), `not_explained` (= 1 − `r2_joint`). Until 0.7.0: `r2_ab`, `unique_a`, `unique_b`.
@@ -85,13 +113,13 @@ With `--relevance` (set `keep`; method in [design.md](design.md#optional-relevan
 * `<id>.relevance_gene_partition.tsv.gz`: per gene and pair (UNI2H_RGB + LBP_RGB, INTENSITY_HE + LBP_RGB): `r2_a`, `r2_b`, `r2_joint`, `only_a`, `only_b`, `shared`, `not_explained`, the q-values of both views, `split_half_r` and `reliability` (`r2_ab` until 0.7.0).
 * `<id>.relevance_keep.png`, `<id>.relevance_genes_keep.png` (genes coloured by which views beat the null: both, only LBP, only UNI2-h, neither), `<id>.relevance_gene_partition_keep.png`: the figures.
 
-With `--markers` (set `keep`):
+In `4_clustering/`, with `--markers` (set `keep`):
 
 * `<id>.markers.tsv.gz`: per method, k and expression domain, its best `--markers_top` genes: `auroc`, `log2fc`, `pct_in`, `pct_out`, `mean_in`, `mean_out` (counts per 10 000), the domain's size (`n_in`) and `rank`.
 * `<id>.markers_domains.tsv`: per method, k and domain, its size and the F1 of every image view (`f1_<view>`).
 * `<id>.cluster_markers_keep.png`: at the k shown, one row per domain with the F1 of every view and its best markers.
 
-With `--texture_genes` (set `keep`):
+In `9_texture_genes/`, with `--texture_genes` (set `keep`):
 
 * `<id>.texture_genes.tsv.gz`: per texture feature (`feature` = `<type>_r<radius>`, `type`, `radius_px`) and gene: `rho` (partial Spearman, depth removed), `n_tiles`, `n_eff` (effective number of tiles of the modified t-test), `p`, `q`.
 * `<id>.texture_genes_summary.tsv`: per feature, the genes with q < 0.05 (positive, negative) and the strongest gene.
@@ -99,28 +127,28 @@ With `--texture_genes` (set `keep`):
 
 With `--expression_thin_to`, `cluster.json` records the thinning (`expression_thinning`: target, probability, median depth before and after), and every figure's caption says so.
 
-## `<sample>/mpp<scale>/gallery/` — typical tiles (with `--cluster`, `--cluster_gallery`)
+## `<sample>/mpp<scale>/galleries/` — typical tiles (with `--cluster`, `--cluster_gallery`)
 
 * `<id>.gallery_<view>.png`: for every view, the most typical tiles of every cluster at the k shown (Leiden when computed) and the tiles at both ends of principal components 1–3, cut from Process 1's image.
 
-## `<sample>/mpp<scale>/cca/` — canonical correlation (with `--cca`)
+## `<sample>/mpp<scale>/7_cca/` — canonical correlation (with `--cca`)
 
 Method: [design.md](design.md#optional-canonical-correlation-of-uni2-h-lbp-and-expression---cca). Analyses (`analysis` column): `uni_lbp` (UNI2-h against LBP), `uni_expression`, `lbp_expression` (each view against the expression), `uni_expression_beyond_lbp`, `lbp_expression_beyond_uni` (partial CCA: the view against the expression, both cleared of the other view).
 
 * `<id>.cca.tsv`: one row per analysis and axis: `rho_in_sample`, `rho_cv` (cross-validated), `rho_null_mean`, `rho_null_p95`, `p_null`, `null_n` (spatial null); `r2_a_axis`, `r2_a_cumulative` (the expression predicted from the first table's variate k, alone and with the axes before it; for the partial analyses, the share of the expression's whole variation the axis adds beyond the other view) and, for `uni_lbp`, `r2_b_axis`, `r2_b_cumulative` (from LBP's variates).
-* `<id>.cca_parts.tsv`: the parts of the R² partition: `only` UNI2-h (given LBP), `only` LBP (given UNI2-h), `shared`, and each view `alone`; `by_subtraction` (R² differences, as `--relevance`), `by_residuals` (fitted directly on residuals), both cross-validated; `in_sample_subtraction` and `in_sample_residuals` (least squares on all tiles; equal by the Frisch–Waugh–Lovell theorem, a check of the computation).
+* `<id>.cca_parts.tsv`: the parts of the R² partition: `only` UNI2-h (given LBP), `only` LBP (given UNI2-h), `shared`, and each view `alone`; `by_subtraction` (R² differences, as `--relevance`), `by_residuals` (fitted directly on residuals), both with ridge and cross-validated; `cv_least_squares` (0.7.4: least squares throughout, cross-validated; both routes give exactly this value, so a gap between the two ridge routes comes from the penalty); `in_sample_subtraction` and `in_sample_residuals` (least squares on all tiles; equal by the Frisch–Waugh–Lovell theorem, a check of the computation).
 * `<id>.cca_genes.tsv`: for the first 3 shared axes (UNI2-h side) and the first 3 'UNI2-h beyond LBP' axes (expression side), the genes most positively (`sign` +) and most negatively (−) correlated with the axis (`--cca_genes_top` per sign).
 * `<id>.cca_tiles.tsv.gz`: per keep tile: expression components 1-5 and their cross-validated predictions from each view, the first 3 shared axes (both sides) and the first 3 'UNI2-h beyond LBP' axes (image and expression sides), to map or plot elsewhere.
 * `<id>.cca.json`: parameters, status, axes above chance per analysis, R² of each view, the 'only' parts both ways.
 * `<id>.cca.png` (canonical correlations, expression per axis, partial CCA, the partition two ways, tiles on axis 1 coloured by expression PC1), `<id>.cca_maps.png` (the axes on the tissue, with their genes) and `<id>.cca_pc_maps.png` (expression components 1-4 measured and predicted from each view).
 
-## `cohort/mpp<scale>/` — the canonical correlation of every slide (with `--cca`; with or without `--cluster`)
+## `cohort/mpp<scale>/7_cca/` — the canonical correlation of every slide (with `--cca`; with or without `--cluster`)
 
 * `cohort_mpp<scale>.cca.tsv`, `cohort_mpp<scale>.cca_parts.tsv`: every slide's tables with the samplesheet metadata.
 * `cohort_mpp<scale>.cca_genes.tsv`: genes among the top positive genes of the 'UNI2-h beyond LBP' axes, with the number of slides, the axes and the mean correlation.
 * `cohort_mpp<scale>.cca.png` and `cohort_mpp<scale>.cca_cohort.json`.
 
-## `<sample>/mpp<scale>/patch_sweep/` — patch size, LBP radius and image context (with `--patch_sweep`, Visium HD)
+## `<sample>/mpp<scale>/8_patch_sweep/` — patch size, LBP radius and image context (with `--patch_sweep`, Visium HD)
 
 Descriptors (`descriptor` column): `lbp_small`, `lbp_medium`, `lbp_large` (LBP of the patch, one radius band), `lbp_all` (LBP of the patch, every radius), `lbp_tile` (LBP of the tile or tiles holding the patch), `lbp_all_tile` (both), `uni_tokens` (UNI2-h patch tokens of the patch), `uni_tile` (UNI2-h class token of the tile), `uni_tokens_tile` (both), `joint` (LBP and UNI2-h together). Method: [design.md](design.md#optional-patch-size-lbp-radius-and-image-context---patch_sweep).
 
@@ -131,9 +159,10 @@ Descriptors (`descriptor` column): `lbp_small`, `lbp_medium`, `lbp_large` (LBP o
 * `<id>.patch_sweep_genes_lbp_vs_uni.tsv.gz`: per size and gene: `ceiling`, `r2_lbp`, `r2_uni2h`, `r2_joint`, `only_lbp`, `shared`, `only_uni2h`, `share_lbp`, `share_uni2h`, `share_only_lbp`.
 * `<id>.patch_sweep_genes_small_vs_large.tsv`: per descriptor and gene measured at every small size: `fraction_small` (mean over sizes up to 32 µm), `fraction_large` (from 176 µm), `difference` (positive: relatively better with small patches), `ceiling_small`.
 * `<id>.patch_sweep.json`: parameters, status, the radii and bands (px and µm), whether UNI2-h was used, the genes followed, the sweet spot of every descriptor, the best LBP descriptor per size, the partition per size and the R² at the tile size (to compare with the main analysis); `<id>.patch_sweep.png` (descriptors, radius bands, every radius, partition, genes, clusters) and `<id>.patch_sweep_genes.png` (genes one by one: LBP against UNI2-h at small sizes and at the tile size, small against large patches).
+* Canonical correlation at every size (0.7.4, `--patch_sweep_cca`; method in [design.md](design.md#canonical-correlation-at-every-size-074)): `<id>.patch_sweep_cca.tsv`, one row per size, analysis (as `cca.tsv`: `uni_lbp`, `uni_expression`, `lbp_expression`, `uni_expression_beyond_lbp`, `lbp_expression_beyond_uni`) and axis: `n_patches`, `dims_a`, `dims_b`, `dims_removed` (columns of the two tables and of the view cleared away), `rho_in_sample`, `rho_cv`, `rho_null_mean`, `rho_null_p95`, `p_null`, `null_n`, `r2_a_axis`, `r2_a_cumulative`, `r2_b_axis`, `r2_b_cumulative` (R² of half B's components from the axis' variate, alone and with the axes before it; for the partial analyses, beyond the other view), `r2_ceiling` and the same R² divided by it (`share_*`, share of the reachable); `<id>.patch_sweep_cca_parts.tsv`, per size and view, what `uni_tokens_tile` and `lbp_all_tile` predict beyond each other: `by_subtraction` (= the sweep's partition), `by_residuals`, `cv_least_squares`, the in-sample check and the shares; `<id>.patch_sweep_cca.png`; `patch_sweep.json` (`cca`: per size its status, the axes above chance of every analysis, ρ1, the null and what was skipped).
 * `<id>.uni2h_cells.lineage.json`: provenance of the UNI2-h tokens per cell (`UNI2H_CELLS`). The tokens themselves (`uni2h_cells.h5`, about 1.6 GB per slide: cells × 1536 in half precision, and the class token of every kept tile) stay in Nextflow's work folder.
 
-## `cohort/mpp<scale>/` — the patch sweep of every Visium HD slide (with `--patch_sweep`; with or without `--cluster`)
+## `cohort/mpp<scale>/8_patch_sweep/` — the patch sweep of every Visium HD slide (with `--patch_sweep`; with or without `--cluster`)
 
 * `cohort_mpp<scale>.patch_sweep.tsv`: every slide's `patch_sweep.tsv`, with the samplesheet metadata.
 * `cohort_mpp<scale>.patch_sweep_mean.tsv`: per descriptor and size, the mean, standard deviation, lowest and highest over the slides of `fraction`, `fraction_genes`, `r2_full`, `r2_half` and `r2_ceiling`, and the number of slides.
@@ -141,9 +170,12 @@ Descriptors (`descriptor` column): `lbp_small`, `lbp_medium`, `lbp_large` (LBP o
 * `cohort_mpp<scale>.patch_sweep_partition.tsv`: every slide's partition, with the metadata.
 * `cohort_mpp<scale>.patch_sweep_genes_lbp_vs_uni.tsv`: per gene and size, the slides where it is measured, where LBP is at least as good as UNI2-h and where LBP adds to UNI2-h, and the mean shares.
 * `cohort_mpp<scale>.patch_sweep_genes_small_vs_large.tsv`: per descriptor and gene, on how many slides it is predicted relatively better with small patches.
-* `cohort_mpp<scale>.patch_sweep.png` and `cohort_mpp<scale>.patch_sweep_cohort.json` (sweet spots of the mean, mean partition, the genes for which LBP adds to UNI2-h or does at least as well on every slide).
+* `cohort_mpp<scale>.patch_sweep.png` and `cohort_mpp<scale>.patch_sweep_cohort.json` (sweet spots of the mean, mean partition, the genes for which LBP adds to UNI2-h or does at least as well on every slide; `cca`: the axes above chance of every slide, size and analysis).
+* `cohort_mpp<scale>.patch_sweep_cca.tsv`, `cohort_mpp<scale>.patch_sweep_cca_parts.tsv` (every slide's tables, with the metadata) and `cohort_mpp<scale>.patch_sweep_cca.png` (means over the slides).
 
 ## `cohort/mpp<scale>/` — every slide together (with `--cluster`, `--cohort_summary`)
+
+The report, `long.tsv.gz`, `key.tsv`, `groups.*` and the lineage at the top of the folder; agreement, ARI by k, F1, stability and domains in `4_clustering/`; redundancy in `5_redundancy/`; relevance, partition, gene partition and genes in `6_relevance/`; texture genes in `9_texture_genes/`.
 
 * `cohort_mpp<scale>.long.tsv.gz`: one row per slide, analysis (`agreement`, `f1`, `stability`, `redundancy`, `relevance`, `relevance_partition`), set, method, k, views `a` and `b`, `metric` and `value`, with the samplesheet metadata.
 * `cohort_mpp<scale>.key.tsv`: one row per slide and image view: ARI and corrected ARI averaged over k and at the k shown (k-means and Leiden), macro-F1 averaged over k, stability, relevance R², and the metadata.

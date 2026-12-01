@@ -2,7 +2,8 @@
 """Optional (--patch_sweep, Visium HD only): what fastLBP and UNI2-h know about the expression
 as a function of the patch size, the LBP radius and the image context (the patch alone or its
 tile), from LBP histograms and UNI2-h token vectors computed once per 8 um cell and summed into
-patches of 16 to 224 um. See tileparity_lib/patchsweep.py for the method."""
+patches of 8 to 224 um; and, at every size, the canonical correlation of UNI2-h, LBP and the
+expression (0.7.4). See tileparity_lib/patchsweep.py for the method."""
 
 import argparse
 import json
@@ -163,6 +164,146 @@ def figure(table: pd.DataFrame, radius: pd.DataFrame, part: pd.DataFrame, args, 
                                 min_width=1260, **caption)
 
 
+def nice_range(values) -> tuple[float, float]:
+    """(lo, hi) covering the values and 0 in 5 equal round steps (the 6 grid lines of
+    figures.line_chart), so that the axis labels are round."""
+    v = np.asarray(values, float)
+    v = v[np.isfinite(v)]
+    lo_v, hi_v = (min(0.0, float(v.min())), max(0.0, float(v.max()))) if v.size else (0.0, 0.05)
+    for step in (0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25):
+        lo = np.floor(lo_v / step + 1e-9) * step
+        if lo + 5 * step >= hi_v - 1e-12:
+            return round(float(lo), 10), round(float(lo + 5 * step), 10)
+    return float(np.floor(lo_v)), float(np.floor(lo_v)) + 5 * float(np.ceil((hi_v - np.floor(lo_v)) / 5))
+
+
+def cca_figure(cca: pd.DataFrame, parts: pd.DataFrame, args, prefix: str, source: str, n_tiles: int, tile_um: float):
+    """The canonical correlation at every patch size (patchsweep.cca_at_size)."""
+    if cca is None or cca.empty:
+        return None
+    v = [(tile_um, f"tile of the main analysis ({tile_um:g} um)")]
+    k2 = int(cca["dims_a"].max())
+
+    def ax(name: str, axis: int, column: str):
+        t = cca[(cca["analysis"] == name) & (cca["axis"] == axis)].sort_values("size_um")
+        return t["size_um"].to_numpy(float), t[column].to_numpy(float)
+
+    def line(name, x, y, colour, dash=False):
+        return {"name": name + (" (dashed)" if dash else ""), "x": x, "y": np.asarray(y, float), "colour": colour,
+                "dash": dash}
+
+    blues, oranges = [(0, 50, 110), (0, 114, 178), (86, 180, 233)], [(140, 60, 0), (213, 94, 0), (230, 159, 0)]
+    series = [line(f"axis {k}", *ax("uni_lbp", k, "rho_cv"), colour=c) for k, c in zip((1, 2, 3),
+                                                                                        [(40, 40, 40), (110, 110, 110),
+                                                                                         (170, 170, 170)])]
+    series.append(line("axis 1 under the spatial null (95th percentile)", *ax("uni_lbp", 1, "rho_null_p95"),
+                       colour=(40, 40, 40), dash=True))
+    series = [dict(s_, y=np.clip(s_["y"], -0.25, 1.0)) for s_ in series if len(s_["x"])]
+    a = panel(series, "a. UNI2-h against LBP: canonical correlations (cross-validated)", "canonical correlation",
+              cca["size_um"].to_numpy(float), y_range=(-0.25, 1.0), v=v)
+    # axes above chance, per analysis and size
+    labels = {"uni_lbp": ("UNI2-h against LBP", (40, 40, 40)), "uni_expression": ("UNI2-h against expression", blues[1]),
+              "lbp_expression": ("LBP against expression", oranges[1]),
+              "uni_expression_beyond_lbp": ("UNI2-h against expression, beyond LBP", blues[2]),
+              "lbp_expression_beyond_uni": ("LBP against expression, beyond UNI2-h", oranges[2])}
+    from tileparity_lib import canonical
+
+    b_series = []
+    for name, (lab, colour) in labels.items():
+        t = cca[cca["analysis"] == name]
+        if t.empty or not t["p_null"].notna().any():
+            continue
+        sizes = sorted(t["size_um"].unique())
+        counts = [canonical.axes_above_chance(t[t["size_um"] == s_]) for s_ in sizes]
+        b_series.append(line(lab, np.asarray(sizes, float), np.asarray(counts, float), colour,
+                             dash=name.endswith(("_beyond_lbp", "_beyond_uni"))))
+    b = panel(b_series, f"b. Axes above chance (spatial null, p < 0.05), of {k2}", "axes", cca["size_um"].to_numpy(float),
+              y_range=(0.0, float(max(4, k2))), v=v) if b_series else None
+    # expression carried by the partial axes, share of the reachable
+    c_series = []
+    for name, lab, colour in (("uni_expression_beyond_lbp", "UNI2-h beyond LBP", blues[1]),
+                              ("lbp_expression_beyond_uni", "LBP beyond UNI2-h", oranges[1])):
+        x1, y1 = ax(name, 1, "share_a_axis")
+        x3, y3 = ax(name, 3, "share_a_cumulative")
+        c_series += [line(f"{lab}: axis 1", x1, y1, colour), line(f"{lab}: axes 1-3", x3, y3, colour, dash=True)]
+    c_series = [s_ for s_ in c_series if len(s_["x"])]
+    c = None
+    if c_series:
+        lo, hi = nice_range(np.concatenate([s_["y"] for s_ in c_series]))
+        c_series = [dict(s_, y=np.clip(s_["y"], lo, hi)) for s_ in c_series]
+        c = panel(c_series, "c. Expression carried by the partial axes (share of the reachable)",
+                  "share of the reachable", cca["size_um"].to_numpy(float), y_range=(lo, hi), v=v)
+    d = None
+    if parts is not None and len(parts):
+        d_series = []
+        for view, lab, colour, light in ((patchsweep.UNI_BEST, "only UNI2-h", blues[1], blues[2]),
+                                         (patchsweep.LBP_BEST, "only LBP", oranges[1], oranges[2])):
+            t = parts[parts["view"] == view].sort_values("size_um")
+            x_ = t["size_um"].to_numpy(float)
+            d_series += [line(f"{lab}, by subtraction (as patch_sweep.png d)", x_, t["share_by_subtraction"], colour),
+                         line(f"{lab}, by residuals", x_, t["share_by_residuals"], colour, dash=True),
+                         line(f"{lab}, least squares (both routes)", x_, t["share_cv_least_squares"], light)]
+        d_series = [s_ for s_ in d_series if len(s_["x"])]
+        if d_series:
+            lo, hi = nice_range(np.concatenate([s_["y"] for s_ in d_series]))
+            d_series = [dict(s_, y=np.clip(s_["y"], lo, hi)) for s_ in d_series]
+            d = panel(d_series, "d. What each view predicts beyond the other, two ways", "share of the reachable",
+                      cca["size_um"].to_numpy(float), y_range=(lo, hi), v=v)
+    e_series = []
+    for name, lab, colour in (("uni_expression", "UNI2-h against expression", blues[1]),
+                              ("lbp_expression", "LBP against expression", oranges[1])):
+        e_series += [line(f"{lab}: axis 1", *ax(name, 1, "rho_cv"), colour=colour),
+                     line(f"{lab}: axis 1 under the null (95th percentile)", *ax(name, 1, "rho_null_p95"),
+                          colour=colour, dash=True)]
+    e_series = [dict(s_, y=np.clip(s_["y"], -0.25, 1.0)) for s_ in e_series if len(s_["x"])]
+    e = panel(e_series, "e. Each view against the expression (half B): first axis", "canonical correlation",
+              cca["size_um"].to_numpy(float), y_range=(-0.25, 1.0), v=v)
+    body = figures.stack([r for r in (_row([a, b]), _row([c, d]), _row([e])) if r is not None])
+    k = args.cca_pcs
+    caption = {
+        "what": (f"Canonical correlation analysis (CCA, as --cca does with tiles) at every patch size, on the patches of "
+                 f"patch_sweep.png ({n_tiles} kept tiles cut into {args.cell_um:g} um cells). Tables: UNI2-h = the first "
+                 f"{k} components of the patch tokens and the first {k} of the tile's class token; LBP = the first {k} "
+                 f"of the patch and the first {k} of its tile(s); expression = the first {2 * k} components of half B "
+                 f"of every patch's molecules ({2 * k} columns each, the same at every size, so that sizes compare). "
+                 "CCA finds pairs of weighted sums, one per table, as correlated as possible (axes). Cross-validated: "
+                 f"weights fitted on 4 of 5 spatial folds (blocks of {args.block_um:g} um), correlation of the held-out "
+                 f"patches. Spatial null: the first table's map moved over the patch grid ({args.cca_null_shifts} "
+                 "moves; at sizes with more patches than --patch_sweep_max_patches, partner = the used patch nearest to "
+                 "the moved position). a: UNI2-h against LBP, axes 1-3, and the null of axis 1. b: leading axes whose "
+                 "correlation beats the null (p < 0.05), per analysis; 'beyond' = partial CCA, both tables cleared of "
+                 "the other view first. c: R2 of all of half B's components from the first partial axis alone and "
+                 "from axes 1-3, beyond the other view, divided by the noise ceiling (share of the reachable, as "
+                 "patch_sweep.png). d: what each view's whole descriptor (patch + tile, as patch_sweep.png d) predicts "
+                 "beyond the other: by subtraction, R2(both) - R2(other view), and directly, the other view regressed "
+                 "out first (least squares on the training folds), both with ridge; and with least squares "
+                 "throughout (light line), where the two routes give the same number; share of the reachable. e: "
+                 "each view against the expression, first axis, with its null."),
+        "how": ("a: how alike UNI2-h and LBP are along their most similar directions; where axis 1 stays above its null, "
+                "the two views share structure at that scale. b: how many independent directions they share, and how "
+                "many directions of the expression each view sees beyond the other. c: whether what one view sees "
+                "beyond the other is concentrated in one or a few directions (axis 1 close to axes 1-3) and how much "
+                "of the expression that is. d: with least squares the two routes are the same number, in and out of "
+                "sample (Frisch-Waugh-Lovell theorem), so they can only differ through the penalty: where the solid "
+                "line stays close to the light one, the subtraction is sound; a dashed line apart from both comes "
+                "from the second route mixing least squares and ridge (its baseline, the other view by least "
+                "squares, is weaker out of sample), not from subtracting R2 values. e: how strongly the "
+                "expression's leading direction is seen by each view at each scale."),
+        "caveats": ("Linear, with few components per table: the canonical correlations of different sizes are comparable "
+                    "with each other, but not with --cca's (50 components, tiles). Expression correlations are lowered "
+                    "by sampling noise, above all in small patches (c and d are corrected by the ceiling; a, b and e "
+                    "are not). A partial axis can correlate highly while carrying little expression (c tells). An "
+                    f"analysis is computed only with at least {patchsweep.CCA_MIN_PER_COLUMN} patches per column of "
+                    "its tables (d: per column of both whole descriptors), so the largest sizes may be missing. In "
+                    "simulations of unrelated smooth maps the null gave p < 0.05 in about 8 % of cases instead of 5 %: "
+                    "read single borderline axes with care. Every panel is drawn within its axis range. Values: "
+                    "patch_sweep_cca.tsv, patch_sweep_cca_parts.tsv; per size: patch_sweep.json (cca)."),
+        "source": source,
+    }
+    return figures.with_caption(body, title=f"Canonical correlation of UNI2-h, LBP and expression by patch size - "
+                                f"{prefix}", min_width=1260, **caption)
+
+
 def gene_figure(gvs: pd.DataFrame, svl: pd.DataFrame, args, prefix: str, source: str, n_genes: int):
     """Per gene: share of the reachable from LBP against UNI2-h, at small sizes and at the tile
     size; and LBP of the patch with small against large patches."""
@@ -259,6 +400,11 @@ def main(argv=None):
                     help="patch side at which the genes are chosen (the most variable there)")
     ap.add_argument("--small-um", type=float, default=32.0, help="largest 'small' patch for the gene comparisons")
     ap.add_argument("--large-um", type=float, default=176.0, help="smallest 'large' patch for the gene comparison")
+    ap.add_argument("--cca-pcs", type=int, default=10,
+                    help="canonical correlation at every size: components per block of each view (patch and tile; "
+                         "twice as many expression components); 0: none")
+    ap.add_argument("--cca-null-shifts", type=int, default=20,
+                    help="moves of the spatial null of the canonical correlations (at least 20 for p < 0.05: p >= 1 / (1 + moves))")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--ncpus", type=int, default=1)
     lineage.add_cli(ap)
@@ -274,7 +420,9 @@ def main(argv=None):
     out = {"table": f"{prefix}.patch_sweep.tsv", "radius": f"{prefix}.patch_sweep_radius.tsv",
            "partition": f"{prefix}.patch_sweep_partition.tsv", "genes": f"{prefix}.patch_sweep_genes.tsv.gz",
            "genes_lbp_vs_uni": f"{prefix}.patch_sweep_genes_lbp_vs_uni.tsv.gz",
-           "genes_small_vs_large": f"{prefix}.patch_sweep_genes_small_vs_large.tsv", "summary": f"{prefix}.patch_sweep.json"}
+           "genes_small_vs_large": f"{prefix}.patch_sweep_genes_small_vs_large.tsv",
+           "cca": f"{prefix}.patch_sweep_cca.tsv", "cca_parts": f"{prefix}.patch_sweep_cca_parts.tsv",
+           "summary": f"{prefix}.patch_sweep.json"}
     summary = {"prefix": prefix, "mpp": mpp, "cell_um": args.cell_um, "parameters": {k: v for k, v in vars(args).items()
                                                                                       if k not in ("lineage_parent",)},
                "descriptors": {k: {"extractor": v[0], "context": v[1], "label": v[2]}
@@ -287,7 +435,8 @@ def main(argv=None):
         empty = {"table": patchsweep.TABLE_COLUMNS, "radius": patchsweep.RADIUS_COLUMNS,
                  "partition": patchsweep.PARTITION_COLUMNS, "genes": patchsweep.GENE_COLUMNS,
                  "genes_lbp_vs_uni": patchsweep.GENE_VS_COLUMNS,
-                 "genes_small_vs_large": list(patchsweep.small_vs_large(None).columns)}
+                 "genes_small_vs_large": list(patchsweep.small_vs_large(None).columns),
+                 "cca": patchsweep.CCA_COLUMNS, "cca_parts": patchsweep.CCA_PART_COLUMNS}
         for key, cols in empty.items():
             df = frames.get(key)
             df = df if df is not None else pd.DataFrame(columns=cols)
@@ -378,17 +527,21 @@ def main(argv=None):
                         "min_ceiling_for_a_gene_fraction": patchsweep.MIN_GENE_CEILING,
                         "lbp_adds_rule": f"R2(both) - R2(UNI2-h) >= {patchsweep.LBP_ADDS:g} x the gene's ceiling"}
     log.info("%s: %d genes followed one by one (chosen at %g um)", prefix, len(gene_idx), n_ref * args.cell_um)
-    acc = {"rows": [], "radius": [], "genes": [], "partition": [], "genes_vs": []}
+    acc = {"rows": [], "radius": [], "genes": [], "partition": [], "genes_vs": [], "cca": [], "cca_parts": [],
+           "cca_info": []}
     for s in patchsweep.parse_sizes(args.sizes_um, args.cell_um):
         n = int(round(s / args.cell_um))
         res = patchsweep.one_size(Hc, Yc, cr, cc, n, cell_px, mpp, spec, args.n_pcs, args.n_hvg, args.folds,
                                   args.block_um, args.seed, args.k, args.max_patches, args.bootstrap, gene_idx, gene_ids,
-                                  gene_names, bands, cells_per_tile, Ht, U, CLS)
+                                  gene_names, bands, cells_per_tile, Ht, U, CLS, args.cca_pcs, args.cca_null_shifts)
         for key in acc:
             acc[key] += res[key]
         got = {r["descriptor"]: r["fraction"] for r in res["rows"]}
         log.info("%s: %g um, share of the reachable %s", prefix, s,
                  ", ".join(f"{k} {v:.3f}" for k, v in got.items()) or "not computed")
+        for ci in res["cca_info"]:
+            log.info("%s: %g um, canonical correlation %s; axes above chance %s", prefix, s, ci.get("status"),
+                     ci.get("axes_above_chance"))
     table = pd.DataFrame(acc["rows"])
     if table.empty:
         return finish("not computed: no patch size with enough patches")
@@ -402,6 +555,19 @@ def main(argv=None):
     genes = pd.DataFrame(acc["genes"], columns=patchsweep.GENE_COLUMNS)
     gvs = pd.DataFrame(acc["genes_vs"], columns=patchsweep.GENE_VS_COLUMNS)
     svl = patchsweep.small_vs_large(genes, args.small_um, args.large_um)
+    cca = pd.DataFrame(acc["cca"], columns=patchsweep.CCA_COLUMNS)
+    cca_parts = pd.DataFrame(acc["cca_parts"], columns=patchsweep.CCA_PART_COLUMNS)
+    if args.cca_pcs > 0:
+        summary["cca"] = {
+            "components_per_block": args.cca_pcs, "null_shifts": args.cca_null_shifts,
+            "tables": {"uni2h": f"first {args.cca_pcs} components of uni_tokens and of uni_tile",
+                       "lbp": f"first {args.cca_pcs} components of lbp_all and of lbp_tile",
+                       "expression": f"first {2 * args.cca_pcs} components of half B"},
+            "rule": (f"an analysis needs >= {patchsweep.CCA_MIN_PER_COLUMN} patches per column of its two tables "
+                     "(+ 1 per column removed); the parts two ways per column of both whole descriptors"),
+            "per_size": acc["cca_info"]}
+    else:
+        summary["cca"] = "not computed (--patch_sweep_cca false)"
     summary["sweet_spots"] = patchsweep.sweet_spots(table)
     tile_um = T * mpp
     at_tile = table[np.isclose(table["size_um"], tile_um)]
@@ -428,8 +594,12 @@ def main(argv=None):
     if gfig is not None:
         gfig.save(f"{prefix}.patch_sweep_genes.png")
         out["figure_genes"] = f"{prefix}.patch_sweep_genes.png"
+    cfig = cca_figure(cca, cca_parts, args, prefix, source, len(tiles), tile_um)
+    if cfig is not None:
+        cfig.save(f"{prefix}.patch_sweep_cca.png")
+        out["figure_cca"] = f"{prefix}.patch_sweep_cca.png"
     finish("computed", {"table": table, "radius": radius, "partition": part, "genes": genes, "genes_lbp_vs_uni": gvs,
-                        "genes_small_vs_large": svl})
+                        "genes_small_vs_large": svl, "cca": cca, "cca_parts": cca_parts})
 
 
 if __name__ == "__main__":

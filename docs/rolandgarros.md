@@ -700,6 +700,70 @@ ls -lh tp_v073.tgz
 
 From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v073.tgz ~/`.
 
+## 18. tileparity 0.7.4: results by analysis, the map, and the canonical correlation at every size
+
+0.7.4 changes no method and no number of the earlier analyses (the patch sweep's tables are byte-identical to 0.7.3's on the same slide). It adds three things: results in one folder per analysis (`1_prepare` ... `9_texture_genes`, `galleries`, with the sensitivity checks in `sensitivity/`), `index.html` at the top of every results folder (the map: pick a slide or the cohort, then an analysis), and, in the patch sweep, the canonical correlation at every patch size from 8 to 224 µm; the canonical correlation (`--cca`) gains one column (`cv_least_squares`, the 'only' parts with least squares). So a 0.7.4 run gives everything a 0.7.3 run gives, and more.
+
+**Which run.** If the job of section 17 (`tp_073`) has not started yet (`squeue -u $USER` shows it as `PD`), cancel it and run 0.7.4 instead: `scancel <job number>`, then the commands below. If it is running (`R`), let it finish first: never `git pull` while a job of this folder runs (its next tasks would read the new code). In both cases the steps before the sweep come from the cache.
+
+```bash
+source $HOME/tileparity/env.sh
+cd $TP/runs/four_samples
+squeue -u $USER                                  # empty: nothing of this folder is running
+git -C $TP/tileparity pull
+git -C $TP/tileparity log -1 --oneline          # "tileparity 0.7.4: ..." or later
+cat > run_v074.sbatch <<'EOF_SBATCH'
+#!/bin/bash
+#SBATCH --job-name=tp_074
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=128G
+#SBATCH --gres=gpu:1
+#SBATCH --time=24:00:00
+#SBATCH --output=%x_%j.log
+set -e
+source $HOME/tileparity/env.sh
+cd $SLURM_SUBMIT_DIR
+printf 'executor {\n    cpus = %s\n    memory = "%s MB"\n}\n' "$SLURM_CPUS_PER_TASK" "$SLURM_MEM_PER_NODE" > job.config
+nvidia-smi
+nextflow run $TP/tileparity -profile conda,gpu -c job.config --input samplesheet.csv -w work \
+    --max_cpus 32 --max_memory 120.GB --max_time 24.h \
+    --uni2h_weights $TP/models/uni2h/pytorch_model.bin --uni2h_batch_size 64 \
+    --scales_mpp 0.5 --mask_compare --min_tissue_extract 0.3 \
+    --lbp_channels rgb,rgb_he,he,h,e \
+    --patch_sweep --cca --skip_anndata --skip_spe \
+    --outdir results_v074 -resume
+EOF_SBATCH
+sbatch run_v074.sbatch
+squeue -u $USER                                  # ONE job
+tail -n 15 tp_074_<job number>.log              # now and then; the job ends when squeue shows nothing
+```
+
+The options are those of section 17. Because the version changed, the sweep, the canonical correlation and their cohort summaries run again (the sweep is most of the time: probably one to three hours); `TILEPARITY_PREPARE`, `TILEPARITY_CHANNELS`, `FASTLBP_EXTRACT`, `UNI2H_EMBED`, `TILEPARITY_AGGREGATEST` and `UNI2H_CELLS` must say `cached`. At the end the log says `tileparity: map of the results written to .../results_v074/index.html`. If it says instead that the map was not written, write it with the command the log gives (`python3 $TP/tileparity/bin/tp_index.py results_v074`).
+
+**The map of the earlier results** (no run needed, a few seconds each; it reads their old folder names):
+
+```bash
+cd $TP/runs/four_samples
+for r in results_v070 results_v071 results_v073; do [ -d $r ] && python3 $TP/tileparity/bin/tp_index.py $r; done
+```
+
+**What to look at:** `results_v074/index.html` first. On its first page, which analysis exists for every slide (with the reason when one was not computed); then:
+
+0. Cohort, `8. Patch size and radius`: `cohort_mpp0.5000.patch_sweep_cca.png`. a, how alike UNI2-h and LBP are at each size (axis 1 above its null?); b, how many directions they share and how many each sees of the expression beyond the other; c, how much expression the 'UNI2-h beyond LBP' axes carry, from one cell (8 µm) to 224 µm; d, the 'only' parts by subtraction, on residuals and with least squares (where the solid line meets the light one, the subtraction is sound). Then the same figure of each slide.
+1. Cohort, `7. Canonical correlation`: as in section 17, now with the least-squares bars in each slide's `cca.png` e.
+2. Cohort, `8. Patch size and radius`: `cohort_mpp0.5000.patch_sweep.png` (unchanged from 0.7.3).
+
+**Package and send** (on wimbledon, then from the laptop):
+
+```bash
+cd $TP/runs/four_samples
+tar czf tp_v074.tgz --exclude='*.h5' --exclude='*.h5ad' --exclude='*.rds' --exclude='*.tif' \
+    results_v074 tp_074_*.log run_v074.sbatch samplesheet.csv
+ls -lh tp_v074.tgz
+```
+
+From a terminal on the laptop: `scp miguel@wimbledon.mls.uzh.ch:tileparity/runs/four_samples/tp_v074.tgz ~/`, unpack it and open `results_v074/index.html` in the browser (all its links are relative, so it works from any folder).
+
 ## Route B: containers (Apptainer or Singularity)
 
 If Apptainer or Singularity becomes available on the login node and the compute nodes, Nextflow can run on the login node and send every task to SLURM as its own job, each in the pipeline's container image (no environments to create):

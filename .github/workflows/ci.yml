@@ -50,6 +50,10 @@ jobs:
         run: nextflow lint .
       - name: Stub run of the test profile
         run: nextflow run . -profile test -stub-run --outdir results_stub
+      - name: Every result in the folder of its analysis, and the map of the results
+        run: |
+          test -s results_stub/index.html
+          python3 bin/tp_index.py results_stub --check
 
   test-docker:
     # Skipped (with a notice) until the Containers workflow has published the images

@@ -368,12 +368,15 @@ def descriptors_at(Hp: np.ndarray, spec: L.LbpSpec, bands: dict, n_pcs: int, see
 def one_size(Hc: np.ndarray, Yc: sparse.csr_matrix, cr, cc, n: int, cell_px: int, mpp: float, spec, n_pcs: int,
              n_hvg: int, n_folds: int, block_um: float, seed: int, ks, max_patches: int, n_boot: int, gene_idx=None,
              gene_ids=None, gene_names=None, bands: dict | None = None, cells_per_tile: int | None = None,
-             Ht: np.ndarray | None = None, U: np.ndarray | None = None, CLS: np.ndarray | None = None) -> dict:
+             Ht: np.ndarray | None = None, U: np.ndarray | None = None, CLS: np.ndarray | None = None,
+             cca_pcs: int = 0, cca_null_shifts: int = 0) -> dict:
     """Every descriptor at one patch size (n cells a side). ``Ht``: tiles x bins LBP
     histograms of the tiles (for ``lbp_tile``); ``U``: cells x 1536 UNI2-h token vectors and
     ``CLS``: tiles x 1536 class tokens (for the UNI2-h descriptors); cells are numbered tile
-    by tile, ``cells_per_tile`` to a tile. Returns {"rows", "radius", "genes", "partition",
-    "genes_vs"} (lists of dicts)."""
+    by tile, ``cells_per_tile`` to a tile. With ``cca_pcs`` > 0, also the canonical correlation
+    at this size (:func:`cca_at_size`, ``cca_pcs`` components per block, null of
+    ``cca_null_shifts`` moves). Returns {"rows", "radius", "genes", "partition", "genes_vs",
+    "cca", "cca_parts", "cca_info"} (lists of dicts)."""
     from .cluster import ari, kmeans
     from .relevance import (
         _r2_columns,
@@ -384,9 +387,11 @@ def one_size(Hc: np.ndarray, Yc: sparse.csr_matrix, cr, cc, n: int, cell_px: int
         zscore_genes,
     )
 
-    out = {"rows": [], "radius": [], "genes": [], "partition": [], "genes_vs": []}
+    out = {"rows": [], "radius": [], "genes": [], "partition": [], "genes_vs": [], "cca": [], "cca_parts": [],
+           "cca_info": []}
     bands = bands if bands is not None else radius_bands(spec.radii)
     M, pr, pc = patches(cr, cc, n)
+    pr_all, pc_all, picked = pr, pc, np.arange(M.shape[0])  # the full patch grid, for the null of the CCA
     patch_px = n * cell_px
     size = round(n * cell_px * mpp, 6)
     base = {"size_um": size, "cells_per_side": n, "patch_px": patch_px, "n_patches": int(M.shape[0])}
@@ -394,6 +399,7 @@ def one_size(Hc: np.ndarray, Yc: sparse.csr_matrix, cr, cc, n: int, cell_px: int
     if M.shape[0] > max_patches:
         pick = np.sort(rng.choice(M.shape[0], max_patches, replace=False))
         M, pr, pc = M[pick], pr[pick], pc[pick]
+        picked = pick
     if M.shape[0] < 20:
         return out
     Yp = sparse.csr_matrix(M @ Yc)
@@ -498,6 +504,174 @@ def one_size(Hc: np.ndarray, Yc: sparse.csr_matrix, cr, cc, n: int, cell_px: int
                     "only_uni2h": gj[g] - gl[g], "share_lbp": gl[g] / c if m else np.nan,
                     "share_uni2h": gu[g] / c if m else np.nan, "share_only_lbp": (gj[g] - gu[g]) / c if m else np.nan})
         out["partition"].append(part)
+    # canonical correlation at this size (0.7.4): the same patches, folds and half B
+    if cca_pcs > 0:
+        partners, null_info = (patch_partners(pr_all, pc_all, picked, cca_null_shifts, seed) if cca_null_shifts > 0
+                               else ([], {"moves": 0, "note": "not computed (no null moves asked)"}))
+        res = cca_at_size(D, EB, ceiling, folds, partners, cca_pcs, size, null_info)
+        out["cca"], out["cca_parts"], out["cca_info"] = res["axes"], res["parts"], res["info"]
+    return out
+
+
+# ---- 8. canonical correlation at every size (0.7.4) ----------------------------------------------------------
+CCA_COLUMNS = ["size_um", "analysis", "axis", "n_patches", "dims_a", "dims_b", "dims_removed", "rho_in_sample", "rho_cv",
+               "rho_null_mean", "rho_null_p95", "p_null", "null_n", "r2_a_axis", "r2_a_cumulative", "r2_b_axis",
+               "r2_b_cumulative", "r2_ceiling", "share_a_axis", "share_a_cumulative", "share_b_axis",
+               "share_b_cumulative"]
+CCA_PART_COLUMNS = ["size_um", "part", "view", "given", "n_patches", "r2_ceiling", "by_subtraction", "by_residuals",
+                    "cv_least_squares", "in_sample_subtraction", "in_sample_residuals", "share_by_subtraction",
+                    "share_by_residuals", "share_cv_least_squares"]
+CCA_MIN_PER_COLUMN = 10  # an analysis needs >= 10 patches per column of its two tables (+ 1 per column removed)
+CCA_MAX_GAP = 3  # null of a subsampled size: partner = nearest picked patch within 3 patches of the moved position
+
+
+def patch_partners(rows_all: np.ndarray, cols_all: np.ndarray, picked: np.ndarray, n_moves: int, seed: int,
+                   max_gap: int = CCA_MAX_GAP) -> tuple[list[np.ndarray], dict]:
+    """The spatial null of the patches ``picked`` (indices into the full grid of complete patches
+    ``rows_all``, ``cols_all``), as :func:`redundancy.null_partners` builds it for tiles: moves of
+    the map over the patch grid with wrap-around (:func:`cluster.torus_pairs`), each realization a
+    mosaic of a few moves that gives (almost) every patch a partner
+    (:func:`cluster.patched_partners`).
+
+    The moves are drawn on the full grid, so they do not depend on which patches were picked. When
+    a size has more patches than ``max_patches`` and only a random subset is used, the patch at
+    the moved position was often not picked; its partner is then the picked patch nearest to that
+    position (Chebyshev distance on the patch grid, at most ``max_gap`` patches; none farther),
+    which keeps the moved map's structure at every scale above a few patches. With every patch
+    picked the result is exactly that of :func:`redundancy.null_partners` on the patch grid."""
+    from scipy.spatial import cKDTree
+
+    from .cluster import patched_partners, torus_pairs
+
+    rows_all, cols_all, picked = (np.asarray(a, int) for a in (rows_all, cols_all, picked))
+    info = {"moves": 0, "patches_picked": int(len(picked)), "patches_all": int(len(rows_all)), "max_gap": int(max_gap)}
+    if n_moves <= 0 or len(picked) < 2:
+        return [], dict(info, note="not computed")
+    moves = torus_pairs(rows_all, cols_all, n_moves, seed)
+    if not moves:
+        return [], dict(info, note="not computed: no possible move")
+    pos = -np.ones(len(rows_all), int)
+    pos[picked] = np.arange(len(picked))
+    if len(picked) == len(rows_all):
+        nearest = pos
+        info["mapping"] = "every patch picked: the partner is the patch at the moved position"
+    else:
+        tree = cKDTree(np.c_[rows_all[picked], cols_all[picked]])
+        dist, idx = tree.query(np.c_[rows_all, cols_all], p=np.inf, distance_upper_bound=max_gap + 0.5)
+        nearest = np.where(np.isfinite(dist), idx, -1)
+        nearest[picked] = np.arange(len(picked))
+        gap = dist[np.isfinite(dist)]
+        info["mapping"] = (f"random subset of the patches: the partner is the picked patch nearest to the moved "
+                           f"position (at most {max_gap} patches away)")
+        info["gap_median_patches"] = float(np.median(gap)) if gap.size else float("nan")
+    moves_s = []
+    for i, j in moves:
+        a, b = pos[i], nearest[j]
+        ok = (a >= 0) & (b >= 0)
+        if ok.any():
+            moves_s.append((a[ok], b[ok]))
+    if not moves_s:
+        return [], dict(info, note="not computed: no possible move")
+    partners = patched_partners(moves_s, len(picked), seed)
+    cover = [float((p >= 0).mean()) for p in partners]
+    info.update({"moves": len(moves_s), "coverage_median": float(np.median(cover)), "coverage_min": float(np.min(cover)),
+                 "realization": "mosaic of up to 10 moves covering (almost) every patch"})
+    return partners, info
+
+
+def cca_tables(D: dict, k: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """(UNI2-h, LBP) tables of the canonical correlation at one size: the first ``k`` components
+    of each block of the richest descriptor of each view (UNI2-h: patch tokens, class token of
+    the tile(s); LBP: the patch, its tile(s)); None without UNI2-h or without the tile."""
+    if any(name not in D for name in ("uni_tokens", "uni_tile", "lbp_all", "lbp_tile")):
+        return None
+    return (np.hstack([D["uni_tokens"][:, :k], D["uni_tile"][:, :k]]),
+            np.hstack([D["lbp_all"][:, :k], D["lbp_tile"][:, :k]]))
+
+
+def cca_at_size(D: dict, EB: np.ndarray, ceiling: float, folds: np.ndarray, partners: list, k: int, size: float,
+                null_info: dict | None = None) -> dict:
+    """Canonical correlation analysis at one patch size, as ``--cca`` does with tiles
+    (:mod:`tileparity_lib.canonical`), on the patches, folds and half B of the expression of the
+    rest of the sweep:
+
+    * tables: UNI2-h (``k`` patch-token and ``k`` class-token components), LBP (``k`` components
+      of the patch, ``k`` of its tile(s)) and the expression (half B's first 2``k`` components);
+      the same number of columns at every size, so that the canonical correlations of different
+      sizes are comparable;
+    * analyses (:data:`canonical.ANALYSES`): UNI2-h against LBP, each against the expression, and
+      partial CCA (each against the expression, both cleared of the other view): canonical
+      correlations in sample, cross-validated (spatial folds of the sweep) and under the spatial
+      null (``partners``, :func:`patch_partners`);
+    * the expression carried by every axis: R^2 of all of half B's components from the axis'
+      variate (alone and with the axes before it; for partial CCA, beyond the other view), and the
+      same divided by the noise ceiling (``share_*``: share of the reachable, as the sweep);
+    * what each view predicts beyond the other (``lbp_all_tile`` and ``uni_tokens_tile`` whole, as
+      the sweep's partition) two ways: by subtraction and directly on residuals, and the
+      cross-validated least-squares value both routes reduce to without a penalty
+      (:func:`canonical.only_two_ways`), with the in-sample least-squares check.
+
+    An analysis is computed only with at least ``CCA_MIN_PER_COLUMN`` patches per column of its
+    two tables (plus one per column of the view removed). Returns {"axes": [rows], "parts":
+    [rows], "info": [one dict]}."""
+    from . import canonical as C
+
+    n = int(len(EB))
+    info = {"size_um": size, "n_patches": n, "null": null_info or {}}
+    out = {"axes": [], "parts": [], "info": [info]}
+    tables = cca_tables(D, k)
+    if tables is None:
+        info["status"] = "not computed: no UNI2-h at the cell scale, or no tile context at this size"
+        return out
+    Ut, Lt = tables
+    Et = np.asarray(EB, float)[:, : Ut.shape[1]]
+    ok_c = bool(np.isfinite(ceiling) and ceiling > 0)
+    info.update({"dims": {"uni2h": int(Ut.shape[1]), "lbp": int(Lt.shape[1]), "expression": int(Et.shape[1])},
+                 "axes_above_chance": {}, "rho_cv_first": {}, "skipped": {}})
+    specs = [("uni_lbp", Ut, Lt, None, ("a", "b")), ("uni_expression", Ut, Et, None, ("a",)),
+             ("lbp_expression", Lt, Et, None, ("a",)), ("uni_expression_beyond_lbp", Ut, Et, Lt, ("a",)),
+             ("lbp_expression_beyond_uni", Lt, Et, Ut, ("a",))]
+    for name, X, Y, Z, sides in specs:
+        z = 0 if Z is None else Z.shape[1]
+        need = CCA_MIN_PER_COLUMN * (X.shape[1] + Y.shape[1]) + z
+        if n < need:
+            info["skipped"][name] = f"{n} patches, at least {need} needed"
+            continue
+        rho_in = C.axes_in_sample(X, Y, Z)[0]
+        rho_cv = C.cv_correlations(X, Y, folds, Z)
+        null = C.null_correlations(X, Y, folds, partners, Z) if partners else np.zeros((0, 0))
+        t = C.axis_table(name, rho_in, rho_cv, null)
+        r2 = C.axis_r2(X, Y, EB, folds, Z, sides)
+        m = len(t)
+        for key in ("a_axis", "a_cumulative", "b_axis", "b_cumulative"):
+            v = np.full(m, np.nan)
+            if key in r2:
+                kk = min(m, len(r2[key]))
+                v[:kk] = r2[key][:kk]
+            t[f"r2_{key}"] = v
+            t[f"share_{key}"] = v / ceiling if ok_c else np.nan
+        t["size_um"], t["n_patches"], t["r2_ceiling"] = size, n, ceiling
+        t["dims_a"], t["dims_b"], t["dims_removed"] = X.shape[1], Y.shape[1], z
+        out["axes"] += t[CCA_COLUMNS].to_dict(orient="records")
+        info["axes_above_chance"][name] = int(C.axes_above_chance(t)) if len(null) else None
+        info["rho_cv_first"][name] = float(rho_cv[0]) if len(rho_cv) else float("nan")
+    # what each view predicts beyond the other, two ways (the descriptors of the sweep's partition)
+    if LBP_BEST in D and UNI_BEST in D and n >= CCA_MIN_PER_COLUMN * (D[LBP_BEST].shape[1] + D[UNI_BEST].shape[1]):
+        for view, given in ((UNI_BEST, LBP_BEST), (LBP_BEST, UNI_BEST)):
+            two = C.only_two_ways(D[view], D[given], EB, folds)
+            out["parts"].append(dict(two, size_um=size, part="only", view=view, given=given, n_patches=n,
+                                     r2_ceiling=ceiling,
+                                     share_by_subtraction=two["by_subtraction"] / ceiling if ok_c else np.nan,
+                                     share_by_residuals=two["by_residuals"] / ceiling if ok_c else np.nan,
+                                     share_cv_least_squares=two["cv_least_squares"] / ceiling if ok_c else np.nan))
+    elif LBP_BEST in D and UNI_BEST in D:
+        info["skipped"]["parts"] = (f"{n} patches, at least "
+                                    f"{CCA_MIN_PER_COLUMN * (D[LBP_BEST].shape[1] + D[UNI_BEST].shape[1])} needed")
+    if out["axes"]:
+        info["status"] = "computed" + (f" (skipped: {', '.join(info['skipped'])})" if info["skipped"] else "")
+    else:
+        info["status"] = (f"not computed: {n} patches, at least {CCA_MIN_PER_COLUMN * 2 * Ut.shape[1]} needed "
+                          f"({CCA_MIN_PER_COLUMN} per column of the two tables)")
     return out
 
 

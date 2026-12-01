@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 from tileparity_lib import canonical, cluster, clusterplots, export, figures, lineage, relevance  # noqa: E402
 
 log = logging.getLogger("tp_canonical")
+ROUTES = ("by_subtraction", "by_residuals", "cv_least_squares")  # the 'only' parts: R2 difference, residuals, least squares
 BLUE, ORANGE, NAVY, BROWN, GREY, RED = (0, 114, 178), (213, 94, 0), (0, 50, 110), (140, 60, 0), (150, 150, 150), (200, 30, 30)
 SHORT = {"UNI2H_RGB": "UNI2-h", "LBP_RGB": "LBP"}
 
@@ -150,20 +151,20 @@ def cca_figure(res: dict, args, prefix: str, source: str):
                    y_range=nice_range(np.r_[pa, pb]), x_ticks=[k for k in (1, 5, 10, 15, 20)])
     p = parts.set_index(["part", "view"])
     rows_e = []
+    route = {"by_subtraction": "R2 difference", "by_residuals": "residuals", "cv_least_squares": "least squares"}
+    hows = [h for h in route if h in parts]
     for view, given, colour in ((info["view_a"], info["view_b"], BLUE), (info["view_b"], info["view_a"], ORANGE)):
         r_ = p.loc[("only", view)]
-        for how in ("by_subtraction", "by_residuals"):
+        for how in hows:
             v = float(r_[how])
-            rows_e.append({"label": f"only {short(view)} ({'R2 difference' if how == 'by_subtraction' else 'residuals'})",
-                           "segments": [(v, colour)], "text": f"{v:.3f}"})
+            rows_e.append({"label": f"only {short(view)} ({route[how]})", "segments": [(v, colour)], "text": f"{v:.3f}"})
     sh = parts[parts["part"] == "shared"].iloc[0]
-    for how in ("by_subtraction", "by_residuals"):
+    for how in hows:
         v = float(sh[how])
-        rows_e.append({"label": f"shared ({'R2 difference' if how == 'by_subtraction' else 'residuals'})",
-                       "segments": [(v, GREY)], "text": f"{v:.3f}"})
+        rows_e.append({"label": f"shared ({route[how]})", "segments": [(v, GREY)], "text": f"{v:.3f}"})
     e_chart = figures.hbar_chart(rows_e, "share of the expression's variation (cross-validated)",
                                  x_range=nice_range([r_["segments"][0][0] for r_ in rows_e]), width=620)
-    e = figures.stack([figures.title_strip(620, "e. The parts of the R2 partition, computed two ways", 14), e_chart])
+    e = figures.stack([figures.title_strip(620, "e. The parts of the R2 partition: R2 difference, residuals, least squares", 14), e_chart])
     arr = res["arrays"]
     f = None
     if arr["U_ab"].shape[1] and arr["E"].shape[1]:
@@ -191,7 +192,8 @@ def cca_figure(res: dict, args, prefix: str, source: str):
                  "order of a. c: CCA of each view with the expression, and partial CCA: a view against the "
                  "expression after both are cleared of the other view. d: how much expression the partial axes "
                  "add. e: the 'only' and 'shared' parts of the R2 partition computed by subtraction (as --relevance) "
-                 "and directly from residuals. f: every tile on axis 1 of a, coloured by its expression PC1. Weights "
+                 "and directly from residuals, both with ridge, and with least squares throughout (both routes give "
+                 "that one number). f: every tile on axis 1 of a, coloured by its expression PC1. Weights "
                  f"fitted on {info['n_folds']} spatial folds of {info['block']:g} {info['block_unit']} and applied "
                  "to the held-out tiles (cross-validated); chance from the spatial null (the view's map moved over "
                  f"the tile grid, {int(axes['null_n'].max())} realizations)."),
@@ -200,9 +202,12 @@ def cca_figure(res: dict, args, prefix: str, source: str):
                 "curves rise together, the expression is carried by variation both views share; where only the blue "
                 f"curve keeps rising (axes on which the views differ), {va} predicts expression that {vb} does not - "
                 "the 'only' part, found here without subtracting R2 values. c and d: a partial axis above chance "
-                "with an expression share near 0 is a real but small association. e: the two routes agree when the "
-                "subtraction is reliable (with least squares on the same tiles they are identical: the increase in "
-                "R2 when a set of predictors is added is its squared semipartial correlation, Frisch-Waugh-Lovell)."),
+                "with an expression share near 0 is a real but small association. e: with least squares the two routes "
+                "are the same number, in and out of sample (the increase in R2 when a set of predictors is added is "
+                "its squared semipartial correlation, Frisch-Waugh-Lovell), so they can only differ through the "
+                "penalty: an R2 difference close to the least-squares value is sound; a 'residuals' value apart from "
+                "both comes from that route mixing least squares and ridge (its baseline, the other view by least "
+                "squares, is weaker out of sample), not from subtracting R2 values."),
         "caveats": ("Linear. CCA weighs every component equally, whatever its variance, so a high canonical "
                     "correlation can concern little of the expression (b and d say how much). In-sample canonical "
                     "correlations are biased upwards (grey line in a); only the cross-validated ones are compared with "
@@ -375,8 +380,8 @@ def main(argv=None):
     summary["headline"] = {
         "shared_axes_above_chance": res["info"]["axes_above_chance"]["uni_lbp"],
         "r2_alone": res["info"]["r2"],
-        "only_a": {k: float(parts.loc[("only", args.view_a), k]) for k in ("by_subtraction", "by_residuals")},
-        "only_b": {k: float(parts.loc[("only", args.view_b), k]) for k in ("by_subtraction", "by_residuals")},
+        "only_a": {k: float(parts.loc[("only", args.view_a), k]) for k in ROUTES},
+        "only_b": {k: float(parts.loc[("only", args.view_b), k]) for k in ROUTES},
         "partial_axes_above_chance": {k: v for k, v in res["info"]["axes_above_chance"].items() if "beyond" in k},
     }
     source = lineage.source_text(process, {}, parents=parents,

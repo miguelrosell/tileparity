@@ -96,7 +96,7 @@ Every step writes `<id>.<step>.lineage.json` with its command, parameters, softw
 ## Comparing the views (`--cluster`)
 
 **What does `--cluster` answer?**
-Whether the feature views divide a slide's tissue into the same regions. Every view (UNI2-h and LBP on each input set, the H and E intensity statistics, expression) of every slide and scale is clustered on its own, and every pair of clusterings is compared with the adjusted Rand index (ARI). The figures are in `<sample>/mpp<scale>/cluster/`; [design.md](design.md#optional-clustering-of-every-view-per-slide---cluster) explains every choice.
+Whether the feature views divide a slide's tissue into the same regions. Every view (UNI2-h and LBP on each input set, the H and E intensity statistics, expression) of every slide and scale is clustered on its own, and every pair of clusterings is compared with the adjusted Rand index (ARI). The figures are in `<sample>/mpp<scale>/4_clustering/`; [design.md](design.md#optional-clustering-of-every-view-per-slide---cluster) explains every choice.
 
 **Leiden does not take a number of clusters. How are the views compared at the same k?**
 Leiden's resolution decides how many clusters come out, so for every k the resolution is searched (bisection on a log scale) until the partition has exactly k clusters. k-means takes k directly and runs as a check on the same principal components. When Leiden cannot reach a k exactly, the closest partition is used and recorded (`k_reached` in `cluster.json`), and that point is left out of the curves.

@@ -125,6 +125,7 @@ Parameters come in three levels (the same sections in [`nextflow.config`](nextfl
 | `--stain_vectors` | `slide` | H and E colours: estimated on each slide (`slide`) or the published ones (`standard`) |
 | `--uni2h_weights` | — | local UNI2-h weights (recommended); otherwise downloaded with `HF_TOKEN` |
 | `--skip_uni2h`, `--skip_lbp`, `--skip_spe`, `--skip_anndata` | `false` | switch branches off |
+| `--results_map` | `true` | write `index.html`, the map of every result, at the top of `--outdir` when a run ends |
 
 **Optional analyses**
 
@@ -137,8 +138,8 @@ Parameters come in three levels (the same sections in [`nextflow.config`](nextfl
 | `--markers` | `false` | with `--cluster`: the marker genes of every expression domain (AUROC, fold change), next to the F1 of every image view for that domain: what the domains a view finds or misses are |
 | `--texture_genes` | `false` | with `--cluster`: 52 named LBP texture features (bright spots, dark spots or flat areas, edges, irregular patterns at 13 radii) against the most variable genes, partial Spearman with depth removed and a test corrected for spatial autocorrelation |
 | `--expression_thin_to` | `0` | with `--cluster`: thin the counts to this median number of molecules per tile before the analyses (sensitivity to sequencing depth) |
-| `--patch_sweep` | `false` | Visium HD slides: what fastLBP and UNI2-h predict of the expression on patches of 8 to 224 µm (8 µm: one bin, about one cell), with every LBP radius at every size (bands in µm: nucleus, cell, beyond), LBP of the patch and of its tile, UNI2-h patch tokens per 8 µm cell and the tile's class token, a split-half noise ceiling and the LBP against UNI2-h partition; runs without `--cluster`, with its own cohort summary |
-| `--cca` | `false` | Canonical correlation of UNI2-h, LBP and the expression (set keep, 50 components per view): the two views axis by axis, the expression each axis carries, partial CCA (each view beyond the other, with the genes and maps of its axes) and the 'only' parts of the relevance partition computed two ways; cross-validated, spatial null; runs without `--cluster`, with its own cohort summary |
+| `--patch_sweep` | `false` | Visium HD slides: what fastLBP and UNI2-h predict of the expression on patches of 8 to 224 µm (8 µm: one bin, about one cell), with every LBP radius at every size (bands in µm: nucleus, cell, beyond), LBP of the patch and of its tile, UNI2-h patch tokens per 8 µm cell and the tile's class token, a split-half noise ceiling and the LBP against UNI2-h partition, and the canonical correlation of UNI2-h, LBP and expression at every size (`--patch_sweep_cca`, on); runs without `--cluster`, with its own cohort summary |
+| `--cca` | `false` | Canonical correlation of UNI2-h, LBP and the expression (set keep, 50 components per view): the two views axis by axis, the expression each axis carries, partial CCA (each view beyond the other, with the genes and maps of its axes) and the 'only' parts of the relevance partition computed two ways and with least squares; cross-validated, spatial null; runs without `--cluster`, with its own cohort summary |
 
 **Diagnostics**
 
@@ -152,23 +153,26 @@ Parameters come in three levels (the same sections in [`nextflow.config`](nextfl
 
 ```
 results/
-├── <sample>/mpp<scale>/prepare/   tile table, unit→tile assignment, thumbnail, mask, overlay, tissue thresholds, [mask comparison], prepare.json
-├── <sample>/mpp<scale>/channels/  channels.json (bands, stain vectors), rgb_he_qc.png/.tsv
-├── <sample>/mpp<scale>/uni2h/     <id>.uni2h.h5      (Output2a)
-├── <sample>/mpp<scale>/lbp/       <id>.lbp.h5        (Output2b), lbp_qc.png
-├── <sample>/mpp<scale>/st/        <id>.counts.h5     (Output3), per-tile summary
-├── <sample>/mpp<scale>/cluster/   [clusters of every view, agreement, F1, stability, figures; redundancy; relevance; markers; texture_genes]
-├── <sample>/mpp<scale>/gallery/   [typical tiles of every cluster and principal component, one figure per view]
-├── <sample>/mpp<scale>/patch_sweep/ [LBP and UNI2-h against expression by patch size, radius and context, Visium HD]
-├── <sample>/mpp<scale>/cca/ [canonical correlation of UNI2-h, LBP and expression]
-├── cohort/mpp<scale>/             [every slide together: long table, key numbers, group comparisons, figures, report.html]
-├── export/mpp<scale>/spe/         <id>.rds + combined_mpp<scale>.rds
-├── export/mpp<scale>/anndata/     <id>.h5ad + combined_mpp<scale>.h5ad
-├── qc/mpp<scale>/                 [3-D UMAP page]
+├── index.html                       the map of everything: pick a slide (or the cohort) and an analysis
+├── <sample>/mpp<scale>/1_prepare/   tile table, unit→tile assignment, thumbnail, mask, overlay, tissue thresholds, [mask comparison], prepare.json
+├── <sample>/mpp<scale>/2_features/  channels.json (bands, stain vectors), rgb_he_qc; <id>.uni2h.h5 (Output2a); <id>.lbp.h5 (Output2b), lbp_qc
+├── <sample>/mpp<scale>/3_expression/ <id>.counts.h5   (Output3), per-tile summary
+├── <sample>/mpp<scale>/4_clustering/ [clusters of every view, agreement, F1, stability, domain markers]
+├── <sample>/mpp<scale>/5_redundancy/ [how much of each view another predicts]
+├── <sample>/mpp<scale>/6_relevance/ [how much of the expression each view predicts, alone and together]
+├── <sample>/mpp<scale>/7_cca/       [canonical correlation of UNI2-h, LBP and expression]
+├── <sample>/mpp<scale>/8_patch_sweep/ [LBP and UNI2-h against expression by patch size, radius and context, Visium HD]
+├── <sample>/mpp<scale>/9_texture_genes/ [named LBP features against genes]
+├── <sample>/mpp<scale>/galleries/   [typical tiles of every cluster and principal component, one figure per view]
+│   (sensitivity checks, the tile set 'extended', in a sensitivity/ folder inside their analysis)
+├── cohort/mpp<scale>/               [report.html, key numbers, long table, group comparisons; 4_clustering/ ... 9_texture_genes/]
+├── export/mpp<scale>/spe/           <id>.rds + combined_mpp<scale>.rds
+├── export/mpp<scale>/anndata/       <id>.h5ad + combined_mpp<scale>.h5ad
+├── qc/mpp<scale>/                   [3-D UMAP page]
 └── pipeline_info/                 software versions, execution report, timeline, trace
 ```
 
-Every step also writes a `*.lineage.json` (command, parameters, software, checksums, and every step upstream), and every figure has a caption saying what it shows, how to read it, its caveats and where it comes from. Details in [docs/output.md](docs/output.md). Check `prepare/<id>.overlay.png` first: the blue tint marks where Space Ranger placed the spatial units, so a shift between tint and tissue reveals an image that does not match the expression data.
+Every step also writes a `*.lineage.json` (command, parameters, software, checksums, and every step upstream), and every figure has a caption saying what it shows, how to read it, its caveats and where it comes from. Details in [docs/output.md](docs/output.md). Open `index.html` first; then check `1_prepare/<id>.overlay.png`: the blue tint marks where Space Ranger placed the spatial units, so a shift between tint and tissue reveals an image that does not match the expression data.
 
 ## Tests
 
@@ -189,7 +193,7 @@ A new extractor is one module that reads `[meta, resampled.tif, tiles.tsv.gz, pr
 
 Version 0.7.3 (changes in [CHANGELOG.md](CHANGELOG.md)). What has been run so far:
 
-* the Python library: 146 unit tests, including LBP histograms identical to fastLBP's whole-image run, the H&E-only image against a direct computation, and the clustering's expression recipe, neighbour graph and Leiden partition identical to Scanpy's;
+* the Python library: 154 unit tests, including LBP histograms identical to fastLBP's whole-image run, the H&E-only image against a direct computation, and the clustering's expression recipe, neighbour graph and Leiden partition identical to Scanpy's;
 * real samples at 0.5 µm/px on the UZH server (conda route, one SLURM job, UNI2-h in fp16 on an NVIDIA L4): a Visium HD colorectal cancer slide and the HEST-1k Visium sample ZEN36 with tileparity 0.3.0 to 0.4.1, then four slides with 0.5.0 (`--cluster --redundancy`, three LBP preparations). The slide labelled P1 in those runs is patient P2's section processed a second time by 10x Genomics (see [docs/decisions.md](docs/decisions.md)); it served as a technical replicate. The 0.4.1 run recomputed every step and gave exactly the same cluster labels as the 0.4.0 run in every view, UNI2-h included;
 * the whole workflow on the synthetic test data without containers, with every option of the test profile switched on, with Nextflow 25.04.0 and 26.10.3; stub runs and `nextflow lint` with recent Nextflow versions (the linter of 25.04.0 wrongly reports `meta` as undefined in `conf/modules.config`);
 * GitHub Actions: `CI` runs the unit tests, a stub run with the oldest supported and the latest Nextflow, and lint with the latest, on every push; `Containers` builds the three images and runs the test profile inside them in Docker.

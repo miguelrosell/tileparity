@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.4 (2026-12-01)
+
+Results in one folder per analysis with a map of everything (`index.html`), and the canonical correlation at every size of the patch sweep. The methods and every number of the earlier analyses are unchanged (checked: the patch sweep's tables of 0.7.3 and 0.7.4 are byte-identical on the same slide); the canonical correlation gains one reference column.
+
+**Results by analysis, and their map**
+
+* Every slide and scale has one folder per analysis, numbered in reading order: `1_prepare`, `2_features` (stain channels, LBP, UNI2-h), `3_expression`, `4_clustering` (clusters, agreement, F1, stability, domain markers), `5_redundancy`, `6_relevance`, `7_cca`, `8_patch_sweep`, `9_texture_genes` and `galleries` (until 0.7.3: `prepare/`, `channels/`, `lbp/`, `uni2h/`, `st/`, `cluster/`, `gallery/`, `cca/`, `patch_sweep/`). The figures and tables of the tile set `extended` (a sensitivity check) go to a `sensitivity/` folder inside their analysis. `cohort/mpp<scale>/` has the same numbered folders, with the report, key numbers, long table and group comparisons at its top. File names are unchanged.
+* `index.html` at the top of `--outdir` (`bin/tp_index.py`, written when a run ends; `--results_map`, on): pick a slide (or the cohort) and an analysis; for each, the question it answers, the reason when a step was not computed, the figures in reading order (each with its own explanation underneath), the sensitivity checks folded away, every table with one line on what it holds, and the lineage files. The first page shows which analysis exists for which slide, the cohort reports and key numbers, and the run's reports. Standard library only, so it also runs by hand on the results of earlier versions (`python3 bin/tp_index.py results_v070`) and on the machine that runs Nextflow; `--check` verifies that every file is where the publishing rules put it.
+* `bin/tileparity_lib/layout.py` holds the folder of every file; the cohort report links to every slide's figures through it, and a test checks it against the rules of `conf/modules.config`.
+
+**Patch sweep: canonical correlation at every size (`--patch_sweep_cca`, on with `--patch_sweep`)**
+
+* At every patch size, on the sweep's own patches, folds and half B of the expression: UNI2-h (patch tokens and tile class token) against LBP (patch and tile), each against the expression, and partial CCA (each view against the expression, both cleared of the other view), as `--cca` does with tiles. Canonical correlations in sample, cross-validated and under the spatial null of the patch grid; the expression every axis carries, as a share of the reachable.
+* The same number of columns at every size (`--patch_sweep_cca_pcs`, 10 per block: 20 per view and 20 expression components), so that sizes compare: in simulations with about 600 patches (the 224 µm patches of one slide), unrelated smooth tables gave a cross-validated ρ1 of 0.22 with 20 columns and 0.47 with 100, and a true correlation of 0.8 was measured as 0.75 and 0.58. An analysis runs only with at least 10 patches per column of its tables.
+* The null at sizes with more patches than `--patch_sweep_max_patches` (a random subset is used): the moves are drawn on the full patch grid and a moved patch that was not picked is replaced by the nearest picked one (at most 3 patches away); with every patch picked it is exactly the null of `--cca` and `--relevance` (tested). In simulations of unrelated smooth maps it gave p < 0.05 about as often with a 15 % subset as with every patch (8.8 % and 8.2 % of 600 runs each). Both are above the nominal 4.8 % (1/21): the mosaic null, the same as that of `--cca`, `--redundancy` and `--relevance`, is somewhat lenient for smooth maps, so a single borderline axis deserves caution (docs/design.md).
+* What each view's whole descriptor predicts beyond the other, by subtraction (identical to the sweep's partition), directly on residuals and with least squares (below), where there are at least 10 patches per column of both descriptors.
+* `patch_sweep_cca.tsv`, `patch_sweep_cca_parts.tsv`, `patch_sweep_cca.png`, `patch_sweep.json` (`cca`, per size); in the cohort, both tables of every slide, axes above chance per slide (`patch_sweep_cohort.json`) and `patch_sweep_cca.png`. `--patch_sweep_cca_null_shifts` (20).
+
+**Canonical correlation (`--cca`): the 'only' parts with least squares**
+
+* `cca_parts.tsv` gains `cv_least_squares`: what a view predicts beyond the other with least squares throughout, cross-validated. With least squares the subtraction and the residual route are one number out of sample too (in every fold the joint fit predicts the held-out tiles exactly as the fit on residuals, Frisch–Waugh–Lovell; tested to 1e-10), so the two ridge routes can only differ through the penalty. On a synthetic slide the ridge subtraction gave 0.556 of the reachable, least squares 0.539 and the residual route 0.644: the residual route mixes least squares (to clear the other view) and ridge, and its baseline is weaker out of sample. `cca.png` e shows the three values and its caption says how to read a gap; the cohort caption too. `by_subtraction` and `by_residuals` are unchanged.
+
+**Smaller fixes**
+
+* Figures and lineage records named tileparity 0.7.1 as their version since 0.7.2 (the library's version string was not updated); it now follows the pipeline (`0.7.4`), as does `pyproject.toml`.
+* The documentation said that 19 null realizations let p reach 0.05: p < 0.05 needs at least 20 (p ≥ 1 / (1 + realizations)).
+* The cohort patch sweep figure: 8 µm on the size axis, radii in µm.
+
 ## 0.7.3 (2026-11-30)
 
 Canonical correlation analysis, to take the relevance R² apart axis by axis and to check its partition by a second route; the patch sweep in micrometres from one 8 µm bin. Other analyses and their outputs unchanged.

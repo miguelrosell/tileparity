@@ -19,7 +19,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from tileparity_lib import cluster, clusterplots, cohort, figures, lineage, relevance  # noqa: E402
+from tileparity_lib import cluster, clusterplots, cohort, figures, layout, lineage, relevance  # noqa: E402
 
 log = logging.getLogger("tp_cohort")
 GROUP_COLOURS = [(0, 114, 178), (213, 94, 0), (0, 158, 115), (204, 121, 167), (230, 159, 0), (86, 180, 233),
@@ -439,12 +439,17 @@ def main(argv=None):
 
     # one page with everything, the figures embedded, links to every slide's figures
     rows = []
-    for p, s in zip(prefixes, samples):
-        links = " ".join(f'<a href="{args.results_link}/{s}/mpp{scale}/cluster/{p}.{n_}.png">{n_.replace("_keep", "")}</a>'
+    for p, s, sl in zip(prefixes, samples, slides):
+        # every slide's figures that its clustering step wrote (cluster.json, outputs), in the folders of
+        # conf/modules.config (tileparity_lib/layout.py)
+        written = set((sl["info"].get("outputs") or {}).values())
+        links = " ".join(f'<a href="{args.results_link}/{layout.slide_path(s, scale, f"{p}.{n_}.png")}">'
+                         f'{n_.replace("_keep", "")}</a>'
                          for n_ in ("cluster_agreement_keep", "cluster_maps_keep", "cluster_f1_keep",
                                     "cluster_stability_keep", "cluster_markers_keep", "redundancy_keep", "relevance_keep",
-                                    "relevance_genes_keep", "relevance_gene_partition_keep", "texture_genes_keep"))
-        gal = f'<a href="{args.results_link}/{s}/mpp{scale}/gallery/">galleries</a>'
+                                    "relevance_genes_keep", "relevance_gene_partition_keep", "texture_genes_keep")
+                         if not written or f"{p}.{n_}.png" in written)
+        gal = f'<a href="{args.results_link}/{s}/mpp{scale}/galleries/">galleries</a>'
         m = meta[meta["sample"] == s]
         md = ", ".join(f"{c}: {html.escape(str(m[c].iloc[0]))}" for c in m.columns if c != "sample" and len(m) and m[c].iloc[0])
         rows.append(f"<tr><td>{html.escape(s)}</td><td>{md}</td><td>{links} {gal}</td></tr>")

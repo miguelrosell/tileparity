@@ -236,6 +236,13 @@ def validatePatchSweep() {
     if (ks.any { v -> !(v ==~ /[0-9]+/) || (v as Integer) < 2 }) {
         error("--patch_sweep_k '${params.patch_sweep_k}': a comma list of whole numbers of at least 2")
     }
+    if (params.patch_sweep_cca) {
+        wholeParam('patch_sweep_cca_pcs', params.patch_sweep_cca_pcs, 1)
+        wholeParam('patch_sweep_cca_null_shifts', params.patch_sweep_cca_null_shifts, 0)
+        if ((params.patch_sweep_cca_null_shifts as Integer) > 0 && (params.patch_sweep_cca_null_shifts as Integer) < 20) {
+            log.warn("--patch_sweep_cca_null_shifts ${params.patch_sweep_cca_null_shifts}: with fewer than 20 moves no axis can reach p < 0.05 (p >= 1 / (1 + moves))")
+        }
+    }
 }
 
 // The sample metadata of one scale as a TSV (for the cohort summary): sample, then every
@@ -400,9 +407,9 @@ def summaryText(int nSamples, List scales) {
     depth       : ${params.expression_thin_to.toString() in ['0', '0.0'] ? 'counts as measured' : "counts thinned to a median of ${params.expression_thin_to} molecules per tile"}
     cohort      : ${params.cluster && params.cohort_summary ? "summary per scale, groups '${params.cohort_group}', unit '${params.cohort_pair}'" : 'off'}${params.cluster && params.cluster_gallery ? '; tile galleries' : ''}
     canonical   : ${params.cca ? "CCA of ${params.cca_views} and the expression (set keep), partial CCA, the R2 partition two ways; cohort summary per scale" : 'off (--cca)'}
-    patch sweep : ${params.patch_sweep ? "LBP (${params.patch_sweep_channels}, radii ${params.patch_sweep_max_radius_um ? "up to ${params.patch_sweep_max_radius_um} um" : 'of the main LBP'}, bands ${params.patch_sweep_radius_bands_um} um; patch and tile)${params.patch_sweep_uni2h && !params.skip_uni2h ? ' and UNI2-h (patch tokens, class token)' : ''} on patches of ${params.patch_sweep_sizes_um} um, Visium HD slides; ${params.patch_sweep_genes} genes one by one; cohort summary per scale" : 'off (--patch_sweep)'}
+    patch sweep : ${params.patch_sweep ? "LBP (${params.patch_sweep_channels}, radii ${params.patch_sweep_max_radius_um ? "up to ${params.patch_sweep_max_radius_um} um" : 'of the main LBP'}, bands ${params.patch_sweep_radius_bands_um} um; patch and tile)${params.patch_sweep_uni2h && !params.skip_uni2h ? ' and UNI2-h (patch tokens, class token)' : ''} on patches of ${params.patch_sweep_sizes_um} um, Visium HD slides; ${params.patch_sweep_genes} genes one by one${params.patch_sweep_cca && params.patch_sweep_uni2h && !params.skip_uni2h ? "; canonical correlation at every size (${params.patch_sweep_cca_pcs} components per block)" : ''}; cohort summary per scale" : 'off (--patch_sweep)'}
     gpu         : ${params.use_gpu}
-    outdir      : ${params.outdir}
+    outdir      : ${params.outdir}${params.results_map ? ' (one folder per analysis; index.html, the map of every result, when the run ends)' : ''}
     --------------------------------------------------
     """.stripIndent()
 }

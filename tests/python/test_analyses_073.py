@@ -116,7 +116,7 @@ def test_run_end_to_end_and_figures():
     import tp_canonical as T
 
     scores, tiles, genes = _slide(4)
-    res = C.run(scores, tiles, 0.5, genes=genes, null_shifts=20)  # >= 19 realizations: p can reach 0.05
+    res = C.run(scores, tiles, 0.5, genes=genes, null_shifts=20)  # >= 20 realizations: p can fall below 0.05
     info = res["info"]
     assert info["status"] == "computed"
     assert set(res["axes"]["analysis"]) == set(C.ANALYSES) and list(res["axes"].columns) == C.AXIS_COLUMNS

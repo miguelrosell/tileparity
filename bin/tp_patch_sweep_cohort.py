@@ -3,7 +3,8 @@
 --cluster, so a run of the sweep alone gets it too): every slide's sweep gathered into tables
 and one figure, the mean over the slides of every descriptor, radius and part of the LBP
 against UNI2-h partition, and the genes for which LBP does at least as well as UNI2-h, or adds
-to it, on several slides."""
+to it, on several slides; and the canonical correlation at every size (0.7.4), with its own
+figure."""
 
 import argparse
 import json
@@ -25,7 +26,7 @@ STYLE = {
     "uni_tokens": ((0, 114, 178), False), "uni_tile": ((86, 180, 233), True), "uni_tokens_tile": ((0, 50, 110), False),
     "joint": ((0, 0, 0), False),
 }
-TICKS = (16, 32, 48, 64, 96, 112, 128, 160, 192, 224)
+TICKS = (8, 16, 32, 48, 64, 96, 112, 128, 160, 192, 224)
 
 
 def sample_of(name: str, suffix: str) -> str:
@@ -103,6 +104,128 @@ def _row(images):
     return clusterplots._side_by_side(images) if images else None
 
 
+def nice_range(values) -> tuple[float, float]:
+    """(lo, hi) covering the values and 0 in 5 equal round steps (the 6 grid lines of
+    figures.line_chart), so that the axis labels are round."""
+    v = np.asarray(values, float)
+    v = v[np.isfinite(v)]
+    lo_v, hi_v = (min(0.0, float(v.min())), max(0.0, float(v.max()))) if v.size else (0.0, 0.05)
+    for step in (0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25):
+        lo = np.floor(lo_v / step + 1e-9) * step
+        if lo + 5 * step >= hi_v - 1e-12:
+            return round(float(lo), 10), round(float(lo + 5 * step), 10)
+    return float(np.floor(lo_v)), float(np.floor(lo_v)) + 5 * float(np.ceil((hi_v - np.floor(lo_v)) / 5))
+
+
+CCA_LABELS = {"uni_lbp": ("UNI2-h against LBP", (40, 40, 40)), "uni_expression": ("UNI2-h against expression", (0, 114, 178)),
+              "lbp_expression": ("LBP against expression", (213, 94, 0)),
+              "uni_expression_beyond_lbp": ("UNI2-h against expression, beyond LBP", (86, 180, 233)),
+              "lbp_expression_beyond_uni": ("LBP against expression, beyond UNI2-h", (230, 159, 0))}
+
+
+def cca_counts(cca: pd.DataFrame) -> pd.DataFrame:
+    """Per slide, size and analysis: the leading axes above chance (p < 0.05 until the first that is not)."""
+    from tileparity_lib import canonical
+
+    rows = []
+    for (sample, size, name), t in cca.groupby(["sample", "size_um", "analysis"]):
+        if t["p_null"].notna().any():
+            rows.append({"sample": sample, "size_um": size, "analysis": name,
+                         "axes_above_chance": canonical.axes_above_chance(t), "axes": int(len(t))})
+    return pd.DataFrame(rows, columns=["sample", "size_um", "analysis", "axes_above_chance", "axes"])
+
+
+def cca_figure(cca: pd.DataFrame, parts: pd.DataFrame, counts: pd.DataFrame, n: int, samples, source: str):
+    """The canonical correlation at every size, mean over the slides (bands: the slides' range)."""
+    x_all = cca["size_um"].to_numpy(float)
+    v = [(112.0, "tile of the main analysis")] if x_all.min() <= 112 <= x_all.max() else None
+
+    def mean_of(name, axis, column, band=False, colour=(0, 0, 0), label="", dash=False, clip=None):
+        t = cca[(cca["analysis"] == name) & (cca["axis"] == axis)]
+        g = t.groupby("size_um")[column].agg(["mean", "min", "max"]).reset_index().dropna(subset=["mean"])
+        if g.empty:
+            return None
+        lo, hi = clip if clip else (-np.inf, np.inf)
+        s_ = {"name": label + (" (dashed)" if dash else ""), "x": g["size_um"].to_numpy(float),
+              "y": np.clip(g["mean"].to_numpy(float), lo, hi), "colour": colour, "dash": dash}
+        if band:
+            s_["lo"], s_["hi"] = np.clip(g["min"].to_numpy(float), lo, hi), np.clip(g["max"].to_numpy(float), lo, hi)
+            s_["name"] += " (band: slides' range)"
+        return s_
+
+    a_series = [mean_of("uni_lbp", 1, "rho_cv", True, (40, 40, 40), "axis 1", clip=(-0.25, 1.0)),
+                mean_of("uni_lbp", 2, "rho_cv", False, (110, 110, 110), "axis 2", clip=(-0.25, 1.0)),
+                mean_of("uni_lbp", 3, "rho_cv", False, (170, 170, 170), "axis 3", clip=(-0.25, 1.0)),
+                mean_of("uni_lbp", 1, "rho_null_p95", False, (40, 40, 40), "axis 1 under the spatial null (95th percentile)",
+                        dash=True, clip=(-0.25, 1.0))]
+    a = panel([s_ for s_ in a_series if s_], f"a. UNI2-h against LBP: canonical correlations, mean of {n} slides",
+              "canonical correlation", x_all, y_range=(-0.25, 1.0), v=v)
+    b = None
+    if len(counts):
+        k2 = int(cca["dims_a"].max()) if "dims_a" in cca and cca["dims_a"].notna().any() else int(counts["axes"].max())
+        b_series = []
+        for name, (lab, colour) in CCA_LABELS.items():
+            g = counts[counts["analysis"] == name].groupby("size_um")["axes_above_chance"].agg(["mean", "min", "max"])
+            if g.empty:
+                continue
+            dash = name.endswith(("_beyond_lbp", "_beyond_uni"))
+            b_series.append({"name": lab + (" (dashed)" if dash else "") + " (band: slides' range)",
+                             "x": g.index.to_numpy(float), "y": g["mean"].to_numpy(float),
+                             "lo": g["min"].to_numpy(float), "hi": g["max"].to_numpy(float), "colour": colour,
+                             "dash": dash})
+        b = panel(b_series, f"b. Axes above chance (p < 0.05), of {k2}: mean of the slides", "axes", x_all,
+                  y_range=(0.0, float(max(4, k2))), v=v) if b_series else None
+    c_series = []
+    for name, lab, colour in (("uni_expression_beyond_lbp", "UNI2-h beyond LBP", (0, 114, 178)),
+                              ("lbp_expression_beyond_uni", "LBP beyond UNI2-h", (213, 94, 0))):
+        c_series += [mean_of(name, 1, "share_a_axis", True, colour, f"{lab}: axis 1"),
+                     mean_of(name, 3, "share_a_cumulative", False, colour, f"{lab}: axes 1-3", dash=True)]
+    c_series = [s_ for s_ in c_series if s_]
+    c = None
+    if c_series:
+        lo, hi = nice_range(np.concatenate([np.r_[s_.get("lo", s_["y"]), s_.get("hi", s_["y"])] for s_ in c_series]))
+        c_series = [dict(s_, **{k_: np.clip(s_[k_], lo, hi) for k_ in ("y", "lo", "hi") if k_ in s_})
+                    for s_ in c_series]
+        c = panel(c_series, "c. Expression carried by the partial axes, mean (share of the reachable)",
+                  "share of the reachable", x_all, y_range=(lo, hi), v=v)
+    d = None
+    if parts is not None and len(parts):
+        d_series = []
+        for view, lab, colour in ((patchsweep.UNI_BEST, "only UNI2-h", (0, 114, 178)),
+                                  (patchsweep.LBP_BEST, "only LBP", (213, 94, 0))):
+            g = parts[parts["view"] == view].groupby("size_um")[["share_by_subtraction", "share_by_residuals"]].mean()
+            if g.empty:
+                continue
+            d_series += [{"name": f"{lab}, by subtraction", "x": g.index.to_numpy(float),
+                          "y": g["share_by_subtraction"].to_numpy(float), "colour": colour},
+                         {"name": f"{lab}, by residuals (dashed)", "x": g.index.to_numpy(float),
+                          "y": g["share_by_residuals"].to_numpy(float), "colour": colour, "dash": True}]
+        if d_series:
+            lo, hi = nice_range(np.concatenate([s_["y"] for s_ in d_series]))
+            d_series = [dict(s_, y=np.clip(s_["y"], lo, hi)) for s_ in d_series]
+            d = panel(d_series, "d. What each view predicts beyond the other, two ways, mean", "share of the reachable",
+                      x_all, y_range=(lo, hi), v=v)
+    body = figures.stack([r for r in (_row([a, b]), _row([c, d])) if r is not None])
+    return figures.with_caption(
+        body, title=f"Canonical correlation of UNI2-h, LBP and expression by patch size across {n} Visium HD slides",
+        what=("Every slide's canonical correlation at every patch size (patch_sweep_cca.png of each slide: UNI2-h = "
+              "patch tokens and tile class token, LBP = patch and tile, expression = half B of the molecules, the same "
+              "number of components at every size; cross-validated over spatial folds; spatial null), averaged over "
+              "the slides. a: UNI2-h against LBP, axes 1-3, and the null of axis 1. b: axes above chance per analysis "
+              "('beyond' = partial CCA, both tables cleared of the other view). c: the expression carried by the first "
+              "partial axis and by axes 1-3, beyond the other view, as a share of the reachable. d: what each view's "
+              "whole descriptor predicts beyond the other, by subtraction (as patch_sweep.png d) and directly on "
+              "residuals."),
+        how=("Lines that hold on every slide (narrow bands) are the robust ones. a and b: how much and in how many "
+             "directions UNI2-h and LBP see the same at each scale; c: whether what UNI2-h (or LBP) sees beyond the other "
+             "is concentrated in a few directions, and how much of the expression it is; d: where the solid and dashed "
+             "lines agree, the 'only' parts are not an artefact of subtracting R2 values."),
+        caveats=(f"{n} slides: read the means as descriptive. A size enters a slide's values only where the slide had "
+                 "enough patches for it (the largest sizes may rest on fewer slides). Values: patch_sweep_cca.tsv, "
+                 "patch_sweep_cca_parts.tsv (every slide), patch_sweep_cohort.json (axes above chance per slide)."),
+        source=source, min_width=1260)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--input-dir", default=".")
@@ -144,8 +267,10 @@ def main(argv=None):
     rad = gather(d, ".patch_sweep_radius.tsv")
     rad_mean = pd.DataFrame()
     if not rad.empty:
-        rad_mean = rad.groupby(["radius_px", "size_um"]).agg(fraction_mean=("fraction", "mean"),
-                                                              slides=("sample", "nunique")).reset_index()
+        agg = {"fraction_mean": ("fraction", "mean"), "slides": ("sample", "nunique")}
+        if "radius_um" in rad:
+            agg["radius_um"] = ("radius_um", "first")
+        rad_mean = rad.groupby(["radius_px", "size_um"]).agg(**agg).reset_index()
         files["radius"] = f"{out}.patch_sweep_radius.tsv"
         rad_mean.to_csv(files["radius"], sep="\t", index=False, na_rep="NA", float_format="%.6g")
     part = gather(d, ".patch_sweep_partition.tsv")
@@ -183,6 +308,22 @@ def main(argv=None):
         r.sort_values(["descriptor", "slides_better_small", "difference_mean"], ascending=[True, False, False]).to_csv(
             files["genes_small_vs_large"], sep="\t", index=False, na_rep="NA", float_format="%.6g")
 
+    cca = gather(d, ".patch_sweep_cca.tsv")
+    cca_parts = gather(d, ".patch_sweep_cca_parts.tsv")
+    counts = pd.DataFrame()
+    if len(cca):
+        files["cca"] = f"{out}.patch_sweep_cca.tsv"
+        cca.merge(meta, on="sample", how="left").to_csv(files["cca"], sep="\t", index=False, na_rep="NA",
+                                                        float_format="%.6g")
+        counts = cca_counts(cca)
+        summary["cca"] = {"axes_above_chance": {
+            f"{s:g}": {name: g.set_index("sample")["axes_above_chance"].to_dict() for name, g in t.groupby("analysis")}
+            for s, t in counts.groupby("size_um")}} if len(counts) else {}
+    if len(cca_parts):
+        files["cca_parts"] = f"{out}.patch_sweep_cca_parts.tsv"
+        cca_parts.merge(meta, on="sample", how="left").to_csv(files["cca_parts"], sep="\t", index=False, na_rep="NA",
+                                                              float_format="%.6g")
+
     # figure
     x = mean["size_um"].to_numpy(float)
     v = [(112.0, "tile of the main analysis")] if x.min() <= 112 <= x.max() else None
@@ -198,8 +339,10 @@ def main(argv=None):
         M = np.full((len(rr), len(sizes)), np.nan)
         for t in rad_mean.itertuples(index=False):
             M[rr.index(t.radius_px), sizes.index(t.size_um)] = t.fraction_mean
+        um = (rad_mean.groupby("radius_px")["radius_um"].first().to_dict() if "radius_um" in rad_mean else {})
         rows.append(figures.stack([clusterplots.rect_heatmap(
-            M, [f"radius {int(r)} px" for r in rr], [f"{s:g}" for s in sizes],
+            M, [f"radius {um[r]:g} um ({int(r)} px)" if r in um else f"radius {int(r)} px" for r in rr],
+            [f"{s:g}" for s in sizes],
             "c. Share of the reachable with one LBP radius alone, mean of the slides (columns: patch side, um)", cell=36),
             clusterplots.colour_bar(label="share")]))
     dpan = None
@@ -253,6 +396,14 @@ def main(argv=None):
         source=source, min_width=1260)
     fig.save(f"{out}.patch_sweep.png")
     files["figure"] = f"{out}.patch_sweep.png"
+    if len(cca):
+        cparents = [str(p) for p in sorted(d.glob("*.patch_sweep.lineage.json"))]
+        csource = lineage.source_text(process, {}, parents=cparents,
+                                      context=f"{out}, {cca['sample'].nunique()} Visium HD slides")
+        cfig = cca_figure(cca, cca_parts, counts, int(cca["sample"].nunique()), samples, csource)
+        if cfig is not None:
+            cfig.save(f"{out}.patch_sweep_cca.png")
+            files["figure_cca"] = f"{out}.patch_sweep_cca.png"
     Path(f"{out}.patch_sweep_cohort.json").write_text(json.dumps(lineage._jsonable(summary), indent=2))
     lineage.write(f"{out}.patch_sweep_cohort.lineage.json", lineage.build(
         "patch_sweep_cohort", process, out, parameters={"slides": samples}, inputs={"input_dir": str(d)}, outputs=files,

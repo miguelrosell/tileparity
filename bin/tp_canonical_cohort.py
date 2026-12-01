@@ -163,7 +163,9 @@ def main(argv=None):
         how=("a: the number of axes above the red line is how many independent patterns the two views share. b: where "
              "the curves part, UNI2-h carries expression that LBP does not. c: axes of 'UNI2-h beyond LBP' above chance "
              "are what UNI2-h sees of the expression beyond texture; their genes are in cohort cca_genes.tsv. d: points "
-             "on the diagonal mean the subtraction and the direct computation agree."),
+             "on the diagonal mean the subtraction and the direct computation agree; with least squares throughout "
+             "they are one number (cv_least_squares in cca_parts.tsv), so points off the diagonal reflect the "
+             "penalty of the direct route (least squares, then ridge), not the subtraction."),
         caveats=(f"{n} slides; the axes of different slides are not the same patterns (each slide has its own CCA), so "
                  "the mean curves summarise strength, not identity. Linear; see each slide's cca.png."),
         source=source, min_width=1260)

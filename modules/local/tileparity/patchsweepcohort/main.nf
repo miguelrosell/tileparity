@@ -1,7 +1,7 @@
 // With --patch_sweep (independent of --cluster) - one task per scale: every Visium HD slide's
-// patch sweep gathered into tables and one figure (mean of the slides per descriptor, radius
+// patch sweep gathered into tables and figures (mean of the slides per descriptor, radius
 // and part of the LBP against UNI2-h partition; genes for which LBP holds its own on every
-// slide).
+// slide; the canonical correlation at every size).
 process TILEPARITY_PATCH_SWEEP_COHORT {
     tag "${meta.id}"
     label 'process_low'
@@ -13,8 +13,8 @@ process TILEPARITY_PATCH_SWEEP_COHORT {
     tuple val(meta), path(files), val(samples_tsv)
 
     output:
-    tuple val(meta), path("${meta.id}.patch_sweep{.tsv,_mean.tsv,_radius.tsv,_partition.tsv,_genes_lbp_vs_uni.tsv,_genes_small_vs_large.tsv}"), optional: true, emit: tables
-    tuple val(meta), path("${meta.id}.patch_sweep.png")                              , optional: true, emit: figure
+    tuple val(meta), path("${meta.id}.patch_sweep{.tsv,_mean.tsv,_radius.tsv,_partition.tsv,_genes_lbp_vs_uni.tsv,_genes_small_vs_large.tsv,_cca.tsv,_cca_parts.tsv}"), optional: true, emit: tables
+    tuple val(meta), path("${meta.id}.patch_sweep{,_cca}.png")                       , optional: true, emit: figure
     tuple val(meta), path("${meta.id}.patch_sweep_cohort.json")                      , emit: summary
     tuple val(meta), path("${meta.id}.patch_sweep_cohort.lineage.json")              , optional: true, emit: lineage
     path "versions.yml"                                                              , emit: versions
